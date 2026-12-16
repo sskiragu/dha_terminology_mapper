@@ -1,0 +1,118 @@
+import "dotenv/config";
+import express from "express";
+import { initOraclePools, poolState } from "./oracle.js";
+import { getSourceRecords } from "./source-records.js";
+import {
+  searchTerminology,
+  terminologySummary,
+  importHistory,
+  importTerminologyPackage,
+} from "./terminology.js";
+import {
+  listMappings,
+  getMapping,
+  createMapping,
+  submitMapping,
+  reviewMapping,
+} from "./mappings.js";
+
+const app = express();
+const HOST = process.env.HOST || "127.0.0.1";
+const PORT = Number(process.env.PORT || 4101);
+const TOKEN = process.env.INTERNAL_TOKEN || "";
+
+app.disable("x-powered-by");
+app.use(express.json({ limit: "2mb" }));
+
+function auth(req, res, next) {
+  if (!TOKEN || req.get("x-internal-token") !== TOKEN) {
+    return res.status(401).json({ error: "Invalid internal token" });
+  }
+  next();
+}
+function asyncRoute(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, mode: process.env.SOURCE_MODE || "oracle", pools: poolState() });
+});
+
+app.get("/records", auth, asyncRoute(async (req, res) => {
+  const department = String(req.query.department || "").toUpperCase();
+  const q = String(req.query.q || "");
+  const activity = String(req.query.activity || "ALL").toUpperCase();
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
+  if (!["PHARMACY", "LABORATORY", "RADIOLOGY"].includes(department)) {
+    return res.status(400).json({ error: "Invalid department" });
+  }
+  res.json(await getSourceRecords({ department, q, activity, limit }));
+}));
+
+app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
+  res.json(await searchTerminology({
+    system: req.query.system,
+    q: req.query.q,
+    includeInactive: String(req.query.includeInactive || "false") === "true",
+    limit: req.query.limit,
+  }));
+}));
+
+app.get("/terminologies/summary", auth, asyncRoute(async (_req, res) => {
+  res.json(await terminologySummary());
+}));
+
+app.get("/terminologies/import-history", auth, asyncRoute(async (req, res) => {
+  res.json(await importHistory(req.query.limit));
+}));
+
+app.post("/terminologies/import", auth, asyncRoute(async (req, res) => {
+  const { filePath, source = "all", dryRun = true, fileName, sha256, actor } = req.body || {};
+  if (!filePath) return res.status(400).json({ error: "filePath is required" });
+  res.json(await importTerminologyPackage({
+    filePath, source, dryRun: Boolean(dryRun), fileName, sha256, actor
+  }));
+}));
+
+app.get("/mappings", auth, asyncRoute(async (req, res) => {
+  res.json(await listMappings({
+    department: req.query.department ? String(req.query.department).toUpperCase() : null,
+    status: req.query.status ? String(req.query.status).toUpperCase() : null,
+    limit: req.query.limit,
+  }));
+}));
+
+app.get("/mappings/:id", auth, asyncRoute(async (req, res) => {
+  const mapping = await getMapping(req.params.id);
+  if (!mapping) return res.status(404).json({ error: "Mapping not found" });
+  res.json(mapping);
+}));
+
+app.post("/mappings", auth, asyncRoute(async (req, res) => {
+  res.status(201).json(await createMapping(req.body));
+}));
+
+app.post("/mappings/:id/submit", auth, asyncRoute(async (req, res) => {
+  res.json(await submitMapping({ id: req.params.id, actor: req.body.actor }));
+}));
+
+app.post("/mappings/:id/review", auth, asyncRoute(async (req, res) => {
+  res.json(await reviewMapping({
+    id: req.params.id,
+    decision: req.body.decision,
+    comment: req.body.comment,
+    actor: req.body.actor,
+  }));
+}));
+
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  const status = Number(err?.status) || 500;
+  const expose = status < 500 || String(process.env.REPORT_ERROR_DETAILS || "false") === "true";
+  res.status(status).json({ error: expose ? String(err?.message || err) : "Reporting service error" });
+});
+
+await initOraclePools();
+app.listen(PORT, HOST, () => {
+  console.log(`Care DHA reporting service http://${HOST}:${PORT}`);
+});

@@ -1,0 +1,67 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Department {
+  PHARMACY
+  LABORATORY
+  RADIOLOGY
+  CLINICAL
+  MRD
+}
+
+model User {
+  id           String      @id @default(cuid())
+  username     String      @unique
+  displayName  String
+  email        String?
+  department   Department?
+  isActive     Boolean     @default(true)
+  passwordHash String?
+  roleId       String
+  role         Role        @relation(fields: [roleId], references: [id])
+  auditLogs    AuditLog[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+}
+
+model Role {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  description String?
+  users       User[]
+  permissions Permission[]
+  createdAt   DateTime     @default(now())
+}
+
+model Permission {
+  id          String @id @default(cuid())
+  key         String @unique
+  description String?
+  roles       Role[]
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id])
+  context   Json?
+  createdAt DateTime @default(now())
+
+  @@index([action, createdAt])
+}
+
+model ApiClient {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  keyHash    String   @unique
+  isActive   Boolean  @default(true)
+  lastUsedAt DateTime?
+  createdAt  DateTime @default(now())
+}

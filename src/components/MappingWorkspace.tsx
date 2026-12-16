@@ -1,0 +1,368 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+type Session = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: string;
+  department: string | null;
+  permissions: string[];
+};
+
+type Source = {
+  careCode: string;
+  description: string;
+  department?: string;
+  activityStatus: string;
+  attributes: Record<string, unknown>;
+};
+
+type Term = {
+  termId: number;
+  system: string;
+  code: string;
+  display: string;
+  conceptType?: string | null;
+  activeFlag?: string;
+  retiredFlag?: string;
+  versionNo?: string | null;
+};
+
+type Mapping = {
+  id: string;
+  careCode: string;
+  careDescription: string;
+  department: string;
+  termId: number;
+  standardSystem: string;
+  standardCode: string;
+  standardDisplay: string;
+  status: string;
+  mappedBy?: { displayName: string } | null;
+  submittedBy?: { displayName: string } | null;
+  approvedBy?: { displayName: string } | null;
+};
+
+function toDept(v: string) {
+  return v
+    .replace("LABORATORY", "Laboratory")
+    .replace("PHARMACY", "Pharmacy")
+    .replace("RADIOLOGY", "Radiology");
+}
+
+function terminologyFor(department: string) {
+  if (department === "PHARMACY") return "HPT";
+  if (department === "LABORATORY") return "LOINC";
+  return "SNOMED_CT";
+}
+
+export default function MappingWorkspace({ session }: { session: Session }) {
+  const [department, setDepartment] = useState(session.department || "PHARMACY");
+  const [q, setQ] = useState("");
+  const [activity, setActivity] = useState("ALL");
+  const [rows, setRows] = useState<Source[]>([]);
+  const [selected, setSelected] = useState<Source | null>(null);
+  const [terms, setTerms] = useState<Term[]>([]);
+  const [termQ, setTermQ] = useState("");
+  const [message, setMessage] = useState("");
+  const [mappings, setMappings] = useState<Mapping[]>([]);
+  const [busyTermId, setBusyTermId] = useState<number | null>(null);
+
+  const standard = terminologyFor(department);
+  const canMap =
+    session.role === "ADMIN" ||
+    session.permissions.includes("mapping.create") ||
+    session.permissions.includes("*");
+
+  async function load() {
+    const p = new URLSearchParams({ department, q, activity });
+    const r = await fetch(`/api/source/records?${p}`, { cache: "no-store" });
+    const j = await r.json();
+    if (!r.ok) {
+      setMessage(j.error || "Source error");
+      setRows([]);
+      return;
+    }
+    setRows(j.records || []);
+    setMessage(j.configRequired ? j.message || "Source query requires configuration" : "");
+  }
+
+  async function loadMappings() {
+    const r = await fetch(`/api/mappings?department=${department}`, { cache: "no-store" });
+    const j = await r.json();
+    if (!r.ok) {
+      setMessage(j.error || "Mapping query failed");
+      setMappings([]);
+      return;
+    }
+    setMappings(j);
+  }
+
+  useEffect(() => {
+    load();
+    loadMappings();
+    setSelected(null);
+    setTermQ("");
+    setTerms([]);
+  }, [department, activity]);
+
+  useEffect(() => {
+    const t = setTimeout(load, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  async function search() {
+    if (termQ.trim().length < 2) {
+      setTerms([]);
+      return;
+    }
+    const r = await fetch(
+      `/api/terminologies/search?${new URLSearchParams({
+        system: standard,
+        q: termQ,
+      })}`,
+      { cache: "no-store" }
+    );
+    const j = await r.json();
+    if (!r.ok) {
+      setMessage(j.error || "Terminology search failed");
+      return;
+    }
+    setTerms(j.results || []);
+    setMessage(j.message || "");
+  }
+
+  useEffect(() => {
+    const t = setTimeout(search, 250);
+    return () => clearTimeout(t);
+  }, [termQ, standard]);
+
+  const selectedMappings = useMemo(
+    () => (selected ? mappings.filter(m => m.careCode === selected.careCode) : []),
+    [selected, mappings]
+  );
+
+  async function map(term: Term) {
+    if (!selected) return;
+    setBusyTermId(term.termId);
+    try {
+      const r = await fetch("/api/mappings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          department,
+          careCode: selected.careCode,
+          termId: term.termId,
+        }),
+      });
+      const j = await r.json();
+      if (!r.ok) {
+        alert(j.error || "Mapping failed");
+        return;
+      }
+      await loadMappings();
+    } finally {
+      setBusyTermId(null);
+    }
+  }
+
+  async function submit(id: string) {
+    const r = await fetch(`/api/mappings/${id}/submit`, { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) {
+      alert(j.error || "Submit failed");
+      return;
+    }
+    await loadMappings();
+  }
+
+  function suggest() {
+    if (!selected) return;
+    const cleaned = selected.description
+      .replace(/\b\d+(\.\d+)?\s*(MG|MCG|G|ML|IU|%)\b/gi, " ")
+      .replace(/[^A-Za-z0-9]+/g, " ")
+      .trim();
+    const word =
+      cleaned
+        .split(/\s+/)
+        .find(x => x.length >= 4) ||
+      cleaned.split(/\s+/)[0] ||
+      selected.description;
+    setTermQ(word);
+  }
+
+  return (
+    <div className="grid lg:grid-cols-[1.15fr_.85fr] gap-4">
+      <section className="bg-white border rounded-xl overflow-hidden">
+        <div className="p-3 grid md:grid-cols-[180px_180px_1fr_auto] gap-2 border-b">
+          <select
+            disabled={!!session.department && session.role !== "ADMIN"}
+            value={department}
+            onChange={e => setDepartment(e.target.value)}
+            className="border rounded-lg p-2"
+          >
+            <option value="PHARMACY">Pharmacy</option>
+            <option value="LABORATORY">Laboratory</option>
+            <option value="RADIOLOGY">Radiology</option>
+          </select>
+
+          <select
+            value={activity}
+            onChange={e => setActivity(e.target.value)}
+            className="border rounded-lg p-2"
+          >
+            <option value="ALL">All status</option>
+            <option value="ACTIVE">Active</option>
+            <option value="INACTIVE">Inactive</option>
+            <option value="UNKNOWN">Unknown</option>
+          </select>
+
+          <input
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            className="border rounded-lg p-2"
+            placeholder="Search Care code or description"
+          />
+          <button onClick={load} className="border rounded-lg px-3">
+            Refresh
+          </button>
+        </div>
+
+        {message && (
+          <div className="m-3 p-3 rounded-lg bg-amber-50 text-sm text-amber-900">
+            {message}
+          </div>
+        )}
+
+        <div className="overflow-auto max-h-[650px]">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-slate-100">
+              <tr>
+                <th className="text-left p-3">Care code</th>
+                <th className="text-left p-3">Description</th>
+                <th className="text-left p-3">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => (
+                <tr
+                  key={r.careCode}
+                  className={`border-t ${
+                    selected?.careCode === r.careCode ? "bg-blue-50" : ""
+                  }`}
+                >
+                  <td className="p-3">
+                    <button
+                      className="text-blue-700 underline"
+                      onClick={() => setSelected(r)}
+                    >
+                      {r.careCode}
+                    </button>
+                  </td>
+                  <td className="p-3">{r.description}</td>
+                  <td className="p-3">{r.activityStatus}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside className="bg-white border rounded-xl p-4 min-w-0">
+        {!selected ? (
+          <p className="text-slate-500">Select a Care2000 record.</p>
+        ) : (
+          <>
+            <div className="text-xs uppercase text-slate-500">{toDept(department)}</div>
+            <h2 className="font-bold text-lg mt-1">
+              {selected.careCode} · {selected.description}
+            </h2>
+
+            <div className="mt-3 p-3 bg-slate-50 rounded-lg text-xs break-words">
+              {Object.entries(selected.attributes || {})
+                .map(([k, v]) => `${k}: ${String(v ?? "")}`)
+                .join(" · ") || "No extra source attributes"}
+            </div>
+
+            <h3 className="font-semibold mt-4">Existing mappings</h3>
+            <div className="space-y-2 mt-2">
+              {selectedMappings.length === 0 ? (
+                <p className="text-sm text-slate-500">No mappings yet.</p>
+              ) : (
+                selectedMappings.map(m => (
+                  <div key={m.id} className="border rounded-lg p-3 text-sm">
+                    <div className="font-medium">
+                      TERM_ID {m.termId} · {m.standardSystem} · {m.standardCode}
+                    </div>
+                    <div>{m.standardDisplay}</div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      {m.status}
+                      {m.mappedBy?.displayName ? ` · ${m.mappedBy.displayName}` : ""}
+                    </div>
+                    {(m.status === "DRAFT" || m.status === "RETURNED") && canMap && (
+                      <button
+                        onClick={() => submit(m.id)}
+                        className="mt-2 border rounded px-2 py-1"
+                      >
+                        Submit for approval
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {canMap && (
+              <>
+                <div className="flex items-center justify-between mt-5">
+                  <h3 className="font-semibold">
+                    Search {standard.replaceAll("_", " ")}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={suggest}
+                    className="border rounded px-2 py-1 text-xs"
+                  >
+                    Suggest matches
+                  </button>
+                </div>
+
+                <p className="text-xs text-slate-500 mt-1">
+                  Only active terminology concepts are shown for new mappings.
+                </p>
+
+                <input
+                  value={termQ}
+                  onChange={e => setTermQ(e.target.value)}
+                  className="border rounded-lg p-2 w-full mt-2"
+                  placeholder="Type code or description (minimum 2 characters)"
+                />
+
+                <div className="space-y-2 mt-3 max-h-80 overflow-auto">
+                  {terms.map(t => (
+                    <div key={t.termId} className="border rounded-lg p-3 text-sm">
+                      <div className="text-xs text-slate-500">
+                        TERM_ID {t.termId} · {t.system} · {t.code}
+                        {t.conceptType ? ` · ${t.conceptType}` : ""}
+                      </div>
+                      <div className="mt-1">{t.display}</div>
+                      <button
+                        onClick={() => map(t)}
+                        disabled={busyTermId !== null}
+                        className="mt-2 border rounded px-2 py-1 disabled:opacity-50"
+                      >
+                        {busyTermId === t.termId ? "Mapping…" : "Map this"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </aside>
+    </div>
+  );
+}

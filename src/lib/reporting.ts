@@ -1,0 +1,200 @@
+export type SourceRecord = {
+  careCode: string;
+  description: string;
+  department?: string;
+  activityStatus: "ACTIVE" | "INACTIVE" | "UNKNOWN";
+  attributes: Record<string, unknown>;
+};
+
+export type TerminologyConcept = {
+  termId: number;
+  system: string;
+  code: string;
+  display: string;
+  conceptType?: string | null;
+  activeFlag?: string;
+  retiredFlag?: string;
+  versionNo?: string | null;
+};
+
+export type OracleMapping = {
+  id: string;
+  siteCode: string;
+  department: string;
+  targetTable?: string;
+  targetKeyColumn?: string;
+  careCode: string;
+  careDescription: string;
+  termId: number;
+  standardSystem: string;
+  standardCode: string;
+  standardDisplay: string;
+  status: string;
+  mappedBy?: { displayName: string } | null;
+  submittedBy?: { displayName: string } | null;
+  approvedBy?: { displayName: string } | null;
+  mappedAt?: string | null;
+  submittedAt?: string | null;
+  approvedAt?: string | null;
+  reviewComment?: string | null;
+  appliedBy?: string | null;
+  appliedAt?: string | null;
+  updatedAt?: string | null;
+};
+
+function config() {
+  const base = process.env.REPORTING_SERVICE_URL;
+  if (!base) throw new Error("REPORTING_SERVICE_URL is not configured.");
+  const token = process.env.REPORTING_SERVICE_TOKEN;
+  if (!token) throw new Error("REPORTING_SERVICE_TOKEN is not configured.");
+  return { base, token };
+}
+
+async function internalFetch<T>(pathname: string, init?: RequestInit): Promise<T> {
+  const { base, token } = config();
+  const url = new URL(pathname, base);
+  const headers = new Headers(init?.headers);
+  headers.set("x-internal-token", token);
+  if (init?.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+
+  const res = await fetch(url, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    let message = `Reporting service ${res.status}`;
+    try {
+      const j = await res.json();
+      if (j?.error) message = j.error;
+    } catch {
+      const t = await res.text().catch(() => "");
+      if (t) message = t;
+    }
+    throw new Error(message);
+  }
+
+  return (await res.json()) as T;
+}
+
+export async function fetchSourceRecords(params: {
+  department: string;
+  q?: string;
+  activity?: string;
+  limit?: number;
+}) {
+  const { base } = config();
+  const url = new URL("/records", base);
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+  });
+  return internalFetch<{ records: SourceRecord[]; configRequired?: boolean; message?: string }>(
+    url.pathname + url.search
+  );
+}
+
+export async function searchTerminology(params: {
+  system: string;
+  q: string;
+  includeInactive?: boolean;
+  limit?: number;
+}) {
+  const { base } = config();
+  const url = new URL("/terminologies/search", base);
+  url.searchParams.set("system", params.system);
+  url.searchParams.set("q", params.q);
+  if (params.includeInactive) url.searchParams.set("includeInactive", "true");
+  if (params.limit) url.searchParams.set("limit", String(params.limit));
+  return internalFetch<{ results: TerminologyConcept[]; message?: string }>(
+    url.pathname + url.search
+  );
+}
+
+export async function getTerminologySummary() {
+  return internalFetch<{
+    systems: Array<{
+      system: string;
+      total: number;
+      active: number;
+      retired: number;
+      minTermId: number;
+      maxTermId: number;
+      lastUpdated: string | null;
+    }>;
+  }>("/terminologies/summary");
+}
+
+export async function getTerminologyImportHistory(limit = 20) {
+  return internalFetch<{
+    history: Array<Record<string, unknown>>;
+  }>(`/terminologies/import-history?limit=${encodeURIComponent(String(limit))}`);
+}
+
+export async function runTerminologyImport(payload: {
+  filePath: string;
+  source: "all" | "loinc" | "hpt";
+  dryRun: boolean;
+  fileName: string;
+  sha256: string;
+  actor: string;
+}) {
+  return internalFetch<Record<string, any>>("/terminologies/import", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listOracleMappings(params: {
+  department?: string | null;
+  status?: string | null;
+  limit?: number;
+}) {
+  const { base } = config();
+  const url = new URL("/mappings", base);
+  if (params.department) url.searchParams.set("department", params.department);
+  if (params.status) url.searchParams.set("status", params.status);
+  if (params.limit) url.searchParams.set("limit", String(params.limit));
+  return internalFetch<OracleMapping[]>(url.pathname + url.search);
+}
+
+export async function getOracleMapping(id: string) {
+  return internalFetch<OracleMapping>(`/mappings/${encodeURIComponent(id)}`);
+}
+
+export async function createOracleMapping(payload: {
+  siteCode: string;
+  department: string;
+  careCode: string;
+  termId: number;
+  actor: { username: string; displayName: string };
+}) {
+  return internalFetch<OracleMapping>("/mappings", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitOracleMapping(
+  id: string,
+  actor: { username: string; displayName: string }
+) {
+  return internalFetch<OracleMapping>(`/mappings/${encodeURIComponent(id)}/submit`, {
+    method: "POST",
+    body: JSON.stringify({ actor }),
+  });
+}
+
+export async function reviewOracleMapping(
+  id: string,
+  payload: {
+    decision: "APPROVE" | "RETURN";
+    comment: string;
+    actor: { username: string; displayName: string };
+  }
+) {
+  return internalFetch<OracleMapping>(`/mappings/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}

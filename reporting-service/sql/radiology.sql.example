@@ -1,0 +1,13 @@
+-- Copy to radiology.sql only after confirming the actual Care2000 radiology/procedure master.
+-- Required output aliases: "careCode", "description", "activityRaw", optional "attributesJson".
+SELECT * FROM (
+  SELECT
+    <LOCAL_RAD_CODE> AS "careCode",
+    <LOCAL_RAD_DESCRIPTION> AS "description",
+    <ACTIVE_STATUS_COLUMN_OR_NULL> AS "activityRaw",
+    NULL AS "attributesJson"
+  FROM <OWNER>.<RAD_SERVICE_MASTER>
+  WHERE (:q IS NULL OR UPPER(<LOCAL_RAD_CODE>) LIKE '%'||UPPER(:q)||'%' OR UPPER(<LOCAL_RAD_DESCRIPTION>) LIKE '%'||UPPER(:q)||'%')
+  ORDER BY <LOCAL_RAD_DESCRIPTION>
+)
+WHERE ROWNUM <= :lim

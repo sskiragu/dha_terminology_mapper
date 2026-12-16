@@ -1,0 +1,600 @@
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import unzipper from "unzipper";
+import { withDhaConnection, withImportConnection, oracledb } from "./oracle.js";
+
+const ENTRY_LOINC = "Terminologies/loinc/concepts.jsonl";
+const ENTRY_HPT = "Terminologies/ppb-hpt/concepts.jsonl";
+let importRunning = false;
+
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+function envNumber(name, fallback) {
+  const n = Number(process.env[name] ?? fallback);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function normalizeSourceScope(source) {
+  const v = String(source || "all").toLowerCase();
+  if (!["all", "loinc", "hpt"].includes(v)) {
+    throw httpError(400, "source must be all, loinc, or hpt");
+  }
+  return v;
+}
+
+function allowedImportRoot() {
+  const configured = process.env.TERMINOLOGY_IMPORT_DIR;
+  if (!configured) {
+    throw httpError(500, "TERMINOLOGY_IMPORT_DIR must be configured in the reporting service.");
+  }
+  return path.resolve(configured);
+}
+
+function validateImportPath(filePath) {
+  const root = allowedImportRoot();
+  const resolved = path.resolve(filePath);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    throw httpError(400, "Import file is outside TERMINOLOGY_IMPORT_DIR.");
+  }
+  if (path.extname(resolved).toLowerCase() !== ".zip") {
+    throw httpError(400, "Only .zip terminology packages are accepted.");
+  }
+  if (!fs.existsSync(resolved)) {
+    throw httpError(404, "Uploaded terminology package was not found.");
+  }
+  const stat = fs.statSync(resolved);
+  const maxBytes = envNumber("MAX_TERMINOLOGY_ZIP_MB", 300) * 1024 * 1024;
+  if (!stat.isFile() || stat.size <= 0 || stat.size > maxBytes) {
+    throw httpError(400, "Terminology ZIP size is invalid or exceeds the configured limit.");
+  }
+  return { resolved, stat };
+}
+
+function keepLoinc(obj) {
+  if (obj.concept_class !== "LOINC") return false;
+  const status = obj.extras?.STATUS;
+  return status === "ACTIVE" || status === "DEPRECATED";
+}
+function keepHpt(obj) {
+  return obj.concept_class === "Code";
+}
+
+function validateText(name, value, max, required = false) {
+  if (value === null || value === undefined) {
+    if (required) throw httpError(400, `${name} is required in terminology JSON.`);
+    return null;
+  }
+  const text = String(value).trim();
+  if (required && !text) throw httpError(400, `${name} is required in terminology JSON.`);
+  if (text.length > max) throw httpError(400, `${name} exceeds Oracle column length ${max}.`);
+  return text || null;
+}
+
+function conceptName(obj) {
+  if (obj.display_name && String(obj.display_name).trim()) {
+    return validateText("display_name", obj.display_name, 500, true);
+  }
+  if (Array.isArray(obj.names)) {
+    const preferred =
+      obj.names.find(n => n?.locale_preferred === true && n?.name) ||
+      obj.names.find(n => n?.name_type === "Fully Specified" && n?.name) ||
+      obj.names.find(n => n?.name);
+    if (preferred?.name) return validateText("names[].name", preferred.name, 500, true);
+  }
+  return validateText("id", obj.id, 100, true);
+}
+
+function toBind(obj, rawJson, expectedSource) {
+  const sourceSystem = validateText("source", obj.source, 30, true);
+  if (sourceSystem !== expectedSource) {
+    throw httpError(400, `Unexpected source '${sourceSystem}' in ${expectedSource} entry.`);
+  }
+  const retired = obj.retired === true;
+  return {
+    source_system: sourceSystem,
+    source_concept_id: validateText("id", obj.id, 100, true),
+    concept_name: conceptName(obj),
+    concept_type: validateText("concept_class", obj.concept_class, 100, false),
+    active_flag: retired ? "N" : "Y",
+    retired_flag: retired ? "Y" : "N",
+    version_no: validateText("version", obj.version, 100, false),
+    source_json: rawJson,
+  };
+}
+
+const MERGE_SQL = `
+MERGE INTO CARE.DHA_TERM_CONCEPT t
+USING (
+  SELECT
+    :source_system AS source_system,
+    :source_concept_id AS source_concept_id,
+    :concept_name AS concept_name,
+    :concept_type AS concept_type,
+    :active_flag AS active_flag,
+    :retired_flag AS retired_flag,
+    :version_no AS version_no,
+    :source_json AS source_json
+  FROM dual
+) s
+ON (
+  t.SOURCE_SYSTEM = s.source_system
+  AND t.SOURCE_CONCEPT_ID = s.source_concept_id
+)
+WHEN MATCHED THEN UPDATE SET
+  t.CONCEPT_NAME = s.concept_name,
+  t.CONCEPT_TYPE = s.concept_type,
+  t.ACTIVE_FLAG = s.active_flag,
+  t.RETIRED_FLAG = s.retired_flag,
+  t.VERSION_NO = s.version_no,
+  t.SOURCE_JSON = s.source_json,
+  t.UPDATED_DATE = SYSDATE
+WHEN NOT MATCHED THEN INSERT (
+  SOURCE_SYSTEM, SOURCE_CONCEPT_ID, CONCEPT_NAME, CONCEPT_TYPE,
+  ACTIVE_FLAG, RETIRED_FLAG, VERSION_NO, SOURCE_JSON, CREATED_DATE, UPDATED_DATE
+) VALUES (
+  s.source_system, s.source_concept_id, s.concept_name, s.concept_type,
+  s.active_flag, s.retired_flag, s.version_no, s.source_json, SYSDATE, SYSDATE
+)`;
+
+const BIND_DEFS = {
+  source_system: { type: oracledb.STRING, maxSize: 30 },
+  source_concept_id: { type: oracledb.STRING, maxSize: 100 },
+  concept_name: { type: oracledb.STRING, maxSize: 500 },
+  concept_type: { type: oracledb.STRING, maxSize: 100 },
+  active_flag: { type: oracledb.STRING, maxSize: 1 },
+  retired_flag: { type: oracledb.STRING, maxSize: 1 },
+  version_no: { type: oracledb.STRING, maxSize: 100 },
+  source_json: { type: oracledb.CLOB },
+};
+
+async function sourceCount(connection, system) {
+  const r = await connection.execute(
+    `SELECT COUNT(*) AS CNT FROM CARE.DHA_TERM_CONCEPT WHERE SOURCE_SYSTEM = :system`,
+    { system },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+  return Number(r.rows?.[0]?.CNT || 0);
+}
+
+async function startImportBatch(connection, meta, scope) {
+  const out = await connection.execute(
+    `INSERT INTO CARE.DHA_TERM_IMPORT_BATCH
+    (FILE_NAME, FILE_HASH, TERMINOLOGY_SOURCE, IMPORT_STATUS, IMPORTED_BY, START_DATE, CREATED_DATE)
+    VALUES
+    (:file_name, :file_hash, :terminology_source, 'PROCESSING', :imported_by, SYSDATE, SYSDATE)
+    RETURNING IMPORT_ID INTO :import_id`,
+    {
+      file_name: meta.fileName,
+      file_hash: meta.sha256 || null,
+      terminology_source: scope.toUpperCase(),
+      imported_by: meta.actor || "unknown",
+      import_id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
+    },
+    { autoCommit: true }
+  );
+  return Number(out.outBinds.import_id[0]);
+}
+
+async function finishImportBatch(connection, importId, status, summary, errorMessage = null) {
+  const success = status === "SUCCESS";
+  await connection.execute(
+    `UPDATE CARE.DHA_TERM_IMPORT_BATCH
+        SET IMPORT_STATUS = :status,
+            END_DATE = SYSDATE,
+            TOTAL_READ = :total_read,
+            TOTAL_SELECTED = :total_selected,
+            TOTAL_INSERTED = :total_inserted,
+            TOTAL_UPDATED = :total_updated,
+            TOTAL_ACTIVE = :total_active,
+            TOTAL_RETIRED = :total_retired,
+            TOTAL_SKIPPED = :total_skipped,
+            TOTAL_ERRORS = :total_errors,
+            ERROR_MESSAGE = :error_message
+      WHERE IMPORT_ID = :import_id`,
+    {
+      status: success ? "SUCCESS" : "FAILED",
+      total_read: summary?.parsed || 0,
+      total_selected: summary?.loaded || 0,
+      total_inserted: summary?.newCount || 0,
+      total_updated: summary?.updatedCount || 0,
+      total_active: summary?.active || 0,
+      total_retired: summary?.retired || 0,
+      total_skipped: summary?.skipped || 0,
+      total_errors: success ? 0 : 1,
+      error_message: errorMessage,
+      import_id: importId,
+    },
+    { autoCommit: true }
+  );
+}
+
+async function processEntry({
+  directory, entryName, keepFn, expectedSource, dryRun, connection, batchSize
+}) {
+  const entry = directory.files.find(f => f.path === entryName);
+  if (!entry) throw httpError(400, `ZIP entry not found: ${entryName}`);
+
+  const maxUncompressedBytes =
+    (expectedSource === "LOINC"
+      ? envNumber("MAX_LOINC_UNCOMPRESSED_MB", 1600)
+      : envNumber("MAX_HPT_UNCOMPRESSED_MB", 100)) * 1024 * 1024;
+  const maxLines =
+    expectedSource === "LOINC"
+      ? envNumber("MAX_LOINC_LINES", 400000)
+      : envNumber("MAX_HPT_LINES", 100000);
+
+  let lineNo = 0, parsed = 0, loaded = 0, skipped = 0, active = 0, retired = 0, bytesRead = 0;
+  const seen = new Set();
+  let batch = [];
+  let batchLines = [];
+
+  async function flush() {
+    if (dryRun || batch.length === 0) {
+      batch = [];
+      batchLines = [];
+      return;
+    }
+    const result = await connection.executeMany(MERGE_SQL, batch, {
+      bindDefs: BIND_DEFS,
+      batchErrors: true,
+      autoCommit: false,
+    });
+    if (result.batchErrors?.length) {
+      const details = result.batchErrors.slice(0, 10)
+        .map(e => `line ${batchLines[e.offset]}: ${e.message}`).join("; ");
+      await connection.rollback();
+      throw httpError(400, `Oracle rejected ${result.batchErrors.length} record(s): ${details}`);
+    }
+    await connection.commit();
+    batch = [];
+    batchLines = [];
+  }
+
+  const rl = readline.createInterface({ input: entry.stream(), crlfDelay: Infinity });
+  for await (const line of rl) {
+    lineNo += 1;
+    bytesRead += Buffer.byteLength(line, "utf8") + 1;
+    if (lineNo > maxLines) throw httpError(400, `${entryName} exceeds maximum line count.`);
+    if (bytesRead > maxUncompressedBytes) {
+      throw httpError(400, `${entryName} exceeds uncompressed size limit.`);
+    }
+    if (!line.trim()) continue;
+
+    let obj;
+    try {
+      obj = JSON.parse(line);
+      parsed += 1;
+    } catch (e) {
+      throw httpError(400, `${entryName}: invalid JSON at line ${lineNo}: ${e.message}`);
+    }
+
+    if (!keepFn(obj)) {
+      skipped += 1;
+      continue;
+    }
+
+    const bind = toBind(obj, line, expectedSource);
+    const key = `${bind.source_system}\u0000${bind.source_concept_id}`;
+    if (seen.has(key)) {
+      throw httpError(400, `${entryName}: duplicate concept '${bind.source_concept_id}'.`);
+    }
+    seen.add(key);
+
+    loaded += 1;
+    if (bind.retired_flag === "Y") retired += 1;
+    else active += 1;
+
+    if (!dryRun) {
+      batch.push(bind);
+      batchLines.push(lineNo);
+      if (batch.length >= batchSize) await flush();
+    }
+  }
+  await flush();
+
+  return { entryName, expectedSource, parsed, loaded, skipped, active, retired, bytesRead };
+}
+
+function combineResults(results) {
+  return results.reduce(
+    (a, r) => ({
+      parsed: a.parsed + r.parsed,
+      loaded: a.loaded + r.loaded,
+      skipped: a.skipped + r.skipped,
+      active: a.active + r.active,
+      retired: a.retired + r.retired,
+    }),
+    { parsed: 0, loaded: 0, skipped: 0, active: 0, retired: 0 }
+  );
+}
+
+export async function searchTerminology({ system, q, includeInactive = false, limit = 50 }) {
+  const allowed = new Set(["LOINC", "HPT", "SNOMED_CT", "ICD11", "ICHI"]);
+  const normalized = String(system || "").toUpperCase();
+  if (!allowed.has(normalized)) throw httpError(400, "Unsupported terminology system.");
+  if (normalized === "SNOMED_CT") {
+    return { results: [], message: "SNOMED CT is not loaded yet. Import only an approved/licensed source." };
+  }
+  if (!q || String(q).trim().length < 2) return { results: [] };
+
+  return withDhaConnection(async connection => {
+    const sql = `
+      SELECT *
+      FROM (
+        SELECT
+          TERM_ID AS "termId",
+          SOURCE_SYSTEM AS "system",
+          SOURCE_CONCEPT_ID AS "code",
+          CONCEPT_NAME AS "display",
+          CONCEPT_TYPE AS "conceptType",
+          ACTIVE_FLAG AS "activeFlag",
+          RETIRED_FLAG AS "retiredFlag",
+          VERSION_NO AS "versionNo",
+          CASE
+            WHEN UPPER(SOURCE_CONCEPT_ID) = UPPER(:q) THEN 0
+            WHEN UPPER(SOURCE_CONCEPT_ID) LIKE UPPER(:q) || '%' THEN 1
+            WHEN UPPER(CONCEPT_NAME) LIKE UPPER(:q) || '%' THEN 2
+            ELSE 3
+          END AS "rankScore"
+        FROM CARE.DHA_TERM_CONCEPT
+        WHERE SOURCE_SYSTEM = :system
+          AND (:include_inactive = 'Y' OR ACTIVE_FLAG = 'Y')
+          AND (
+            UPPER(SOURCE_CONCEPT_ID) LIKE '%' || UPPER(:q) || '%'
+            OR UPPER(CONCEPT_NAME) LIKE '%' || UPPER(:q) || '%'
+          )
+        ORDER BY "rankScore", CONCEPT_NAME
+      )
+      WHERE ROWNUM <= :lim`;
+
+    const r = await connection.execute(
+      sql,
+      {
+        q: String(q).trim(),
+        system: normalized,
+        include_inactive: includeInactive ? "Y" : "N",
+        lim: Math.min(100, Math.max(1, Number(limit) || 50)),
+      },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    return { results: r.rows };
+  });
+}
+
+export async function terminologySummary() {
+  return withDhaConnection(async connection => {
+    const r = await connection.execute(
+      `SELECT
+         SOURCE_SYSTEM AS "system",
+         COUNT(*) AS "total",
+         SUM(CASE WHEN ACTIVE_FLAG = 'Y' THEN 1 ELSE 0 END) AS "active",
+         SUM(CASE WHEN RETIRED_FLAG = 'Y' THEN 1 ELSE 0 END) AS "retired",
+         MIN(TERM_ID) AS "minTermId",
+         MAX(TERM_ID) AS "maxTermId",
+         MAX(UPDATED_DATE) AS "lastUpdated"
+       FROM CARE.DHA_TERM_CONCEPT
+       GROUP BY SOURCE_SYSTEM
+       ORDER BY SOURCE_SYSTEM`,
+      [],
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    return { systems: r.rows };
+  });
+}
+
+export async function importHistory(limit = 20) {
+  return withDhaConnection(async connection => {
+    const r = await connection.execute(
+      `SELECT *
+       FROM (
+         SELECT
+           IMPORT_ID AS "batchId",
+           TERMINOLOGY_SOURCE AS "sourceScope",
+           FILE_NAME AS "fileName",
+           FILE_HASH AS "sha256",
+           CAST(NULL AS NUMBER) AS "fileSize",
+           IMPORT_STATUS AS "status",
+           START_DATE AS "startedAt",
+           END_DATE AS "completedAt",
+           IMPORTED_BY AS "startedBy",
+           TOTAL_READ AS "recordsParsed",
+           TOTAL_SELECTED AS "recordsLoaded",
+           TOTAL_ACTIVE AS "activeCount",
+           TOTAL_RETIRED AS "retiredCount",
+           TOTAL_INSERTED AS "newCount",
+           TOTAL_UPDATED AS "updatedCount",
+           TOTAL_SKIPPED AS "skippedCount",
+           TOTAL_ERRORS AS "errorCount",
+           ERROR_MESSAGE AS "errorMessage"
+         FROM CARE.DHA_TERM_IMPORT_BATCH
+         ORDER BY IMPORT_ID DESC
+       )
+       WHERE ROWNUM <= :lim`,
+      { lim: Math.min(100, Math.max(1, Number(limit) || 20)) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    return { history: r.rows };
+  });
+}
+
+export async function importTerminologyPackage({
+  filePath, source = "all", dryRun = true, fileName, sha256, actor
+}) {
+  if (importRunning) throw httpError(409, "Another terminology import is already running.");
+  importRunning = true;
+
+  try {
+    const scope = normalizeSourceScope(source);
+    const { resolved, stat } = validateImportPath(filePath);
+    const meta = {
+      fileName: String(fileName || path.basename(resolved)).slice(0, 255),
+      sha256: String(sha256 || "").slice(0, 64),
+      fileSize: stat.size,
+      actor: String(actor || "unknown").slice(0, 100),
+    };
+
+    const directory = await unzipper.Open.file(resolved);
+    for (const file of directory.files) {
+      if (file.path.includes("..") || path.isAbsolute(file.path)) {
+        throw httpError(400, "ZIP contains an unsafe path.");
+      }
+    }
+
+    const required = [];
+    if (scope === "all" || scope === "loinc") required.push(ENTRY_LOINC);
+    if (scope === "all" || scope === "hpt") required.push(ENTRY_HPT);
+    for (const entry of required) {
+      if (!directory.files.some(f => f.path === entry)) {
+        throw httpError(400, `Required terminology file is missing: ${entry}`);
+      }
+    }
+
+    const batchSize = Math.min(
+      500,
+      Math.max(10, envNumber("TERMINOLOGY_IMPORT_BATCH_SIZE", 100))
+    );
+
+    if (dryRun) {
+      const results = [];
+      if (scope === "all" || scope === "loinc") {
+        results.push(await processEntry({
+          directory,
+          entryName: ENTRY_LOINC,
+          keepFn: keepLoinc,
+          expectedSource: "LOINC",
+          dryRun: true,
+          connection: null,
+          batchSize,
+        }));
+      }
+      if (scope === "all" || scope === "hpt") {
+        results.push(await processEntry({
+          directory,
+          entryName: ENTRY_HPT,
+          keepFn: keepHpt,
+          expectedSource: "HPT",
+          dryRun: true,
+          connection: null,
+          batchSize,
+        }));
+      }
+
+      const summary = combineResults(results);
+      return {
+        dryRun: true,
+        source: scope,
+        fileName: meta.fileName,
+        fileSize: meta.fileSize,
+        sha256: meta.sha256,
+        batchId: null,
+        ...summary,
+        newCount: null,
+        updatedCount: null,
+        entries: results,
+      };
+    }
+
+    return await withImportConnection(async connection => {
+      let batchId = null;
+      const progress = {
+        parsed: 0,
+        loaded: 0,
+        active: 0,
+        retired: 0,
+        newCount: 0,
+        updatedCount: 0,
+      };
+
+      try {
+        const before = {};
+        if (scope === "all" || scope === "loinc") {
+          before.LOINC = await sourceCount(connection, "LOINC");
+        }
+        if (scope === "all" || scope === "hpt") {
+          before.HPT = await sourceCount(connection, "HPT");
+        }
+
+        batchId = await startImportBatch(connection, meta, scope);
+
+        const results = [];
+        if (scope === "all" || scope === "loinc") {
+          const r = await processEntry({
+            directory,
+            entryName: ENTRY_LOINC,
+            keepFn: keepLoinc,
+            expectedSource: "LOINC",
+            dryRun: false,
+            connection,
+            batchSize,
+          });
+          results.push(r);
+        }
+        if (scope === "all" || scope === "hpt") {
+          const r = await processEntry({
+            directory,
+            entryName: ENTRY_HPT,
+            keepFn: keepHpt,
+            expectedSource: "HPT",
+            dryRun: false,
+            connection,
+            batchSize,
+          });
+          results.push(r);
+        }
+
+        const summary = combineResults(results);
+        Object.assign(progress, summary);
+
+        let newCount = 0;
+        if (before.LOINC !== undefined) {
+          newCount += Math.max(
+            0,
+            (await sourceCount(connection, "LOINC")) - before.LOINC
+          );
+        }
+        if (before.HPT !== undefined) {
+          newCount += Math.max(
+            0,
+            (await sourceCount(connection, "HPT")) - before.HPT
+          );
+        }
+
+        const finalSummary = {
+          dryRun: false,
+          source: scope,
+          fileName: meta.fileName,
+          fileSize: meta.fileSize,
+          sha256: meta.sha256,
+          batchId,
+          ...summary,
+          newCount,
+          updatedCount: Math.max(0, summary.loaded - newCount),
+          entries: results,
+        };
+
+        await finishImportBatch(connection, batchId, "SUCCESS", finalSummary);
+        return finalSummary;
+      } catch (e) {
+        if (batchId) {
+          try {
+            await finishImportBatch(
+              connection,
+              batchId,
+              "FAILED",
+              progress,
+              String(e?.message || e).slice(0, 2000)
+            );
+          } catch {}
+        }
+        throw e;
+      }
+    });
+  } finally {
+    importRunning = false;
+  }
+}

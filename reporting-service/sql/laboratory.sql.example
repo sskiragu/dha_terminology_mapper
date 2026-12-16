@@ -1,0 +1,14 @@
+-- Copy to laboratory.sql only after confirming the actual Care2000 laboratory service master.
+-- Required output aliases: "careCode", "description", "activityRaw", optional "attributesJson".
+-- Bind variables supplied by the service: :q and :lim.
+SELECT * FROM (
+  SELECT
+    <LOCAL_LAB_CODE> AS "careCode",
+    <LOCAL_LAB_DESCRIPTION> AS "description",
+    <ACTIVE_STATUS_COLUMN_OR_NULL> AS "activityRaw",
+    NULL AS "attributesJson"
+  FROM <OWNER>.<LAB_SERVICE_MASTER>
+  WHERE (:q IS NULL OR UPPER(<LOCAL_LAB_CODE>) LIKE '%'||UPPER(:q)||'%' OR UPPER(<LOCAL_LAB_DESCRIPTION>) LIKE '%'||UPPER(:q)||'%')
+  ORDER BY <LOCAL_LAB_DESCRIPTION>
+)
+WHERE ROWNUM <= :lim

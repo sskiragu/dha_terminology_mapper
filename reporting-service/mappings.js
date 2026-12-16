@@ -1,0 +1,306 @@
+import { withDhaConnection, oracledb } from "./oracle.js";
+import { getSourceRecordByCode } from "./source-records.js";
+
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+const SYSTEM_BY_DEPARTMENT = {
+  PHARMACY: "HPT",
+  LABORATORY: "LOINC",
+  RADIOLOGY: "SNOMED_CT",
+};
+
+function targetForDepartment(department) {
+  if (department === "PHARMACY") {
+    return { table: "PR_PRODUCT", keyColumn: "PR_PROD_CODE" };
+  }
+
+  const prefix = department === "LABORATORY" ? "LAB" : "RADIOLOGY";
+  const table = process.env[`${prefix}_TARGET_TABLE`]?.trim();
+  const keyColumn = process.env[`${prefix}_TARGET_KEY_COLUMN`]?.trim();
+  if (!table || !keyColumn) {
+    throw httpError(
+      409,
+      `${department} target table/key is not configured yet. Confirm the Care2000 master table first.`
+    );
+  }
+  if (!/^[A-Z0-9_]+$/i.test(table) || !/^[A-Z0-9_]+$/i.test(keyColumn)) {
+    throw httpError(500, `${department} target table/key configuration is invalid.`);
+  }
+  return { table: table.toUpperCase(), keyColumn: keyColumn.toUpperCase() };
+}
+
+function rowToMapping(r) {
+  return {
+    id: String(r.workflowId),
+    siteCode: process.env.SITE_CODE || "MOMBASA",
+    department: r.department,
+    targetTable: r.targetTable,
+    targetKeyColumn: r.targetKeyColumn,
+    careCode: r.careCode,
+    careDescription: r.careDescription,
+    termId: Number(r.termId),
+    standardSystem: r.standardSystem,
+    standardCode: r.standardCode,
+    standardDisplay: r.standardDisplay,
+    status: r.status,
+    mappedBy: r.mappedBy ? { displayName: r.mappedBy } : null,
+    submittedBy: r.submittedBy ? { displayName: r.submittedBy } : null,
+    approvedBy: r.approvedBy ? { displayName: r.approvedBy } : null,
+    mappedAt: r.mappedAt,
+    submittedAt: r.submittedAt,
+    approvedAt: r.approvedAt,
+    reviewComment: r.reviewComment,
+    appliedBy: r.appliedBy,
+    appliedAt: r.appliedAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+const SELECT_COLUMNS = `
+  m.WORKFLOW_ID AS "workflowId",
+  m.DEPARTMENT AS "department",
+  m.TARGET_TABLE AS "targetTable",
+  m.TARGET_KEY_COLUMN AS "targetKeyColumn",
+  m.TARGET_KEY_VALUE AS "careCode",
+  m.CARE_DESCRIPTION AS "careDescription",
+  m.TERM_ID AS "termId",
+  t.SOURCE_SYSTEM AS "standardSystem",
+  t.SOURCE_CONCEPT_ID AS "standardCode",
+  t.CONCEPT_NAME AS "standardDisplay",
+  m.STATUS AS "status",
+  m.MAPPED_BY AS "mappedBy",
+  m.MAPPED_DATE AS "mappedAt",
+  m.SUBMITTED_BY AS "submittedBy",
+  m.SUBMITTED_DATE AS "submittedAt",
+  m.APPROVED_BY AS "approvedBy",
+  m.APPROVED_DATE AS "approvedAt",
+  COALESCE(m.RETURN_REASON, m.COMMENTS) AS "reviewComment",
+  m.APPLIED_BY AS "appliedBy",
+  m.APPLIED_DATE AS "appliedAt",
+  m.UPDATED_DATE AS "updatedAt"
+`;
+
+async function getMappingWithConnection(connection, id) {
+  const r = await connection.execute(
+    `SELECT ${SELECT_COLUMNS}
+       FROM CARE.DHA_MAPPING_WORKFLOW m
+       JOIN CARE.DHA_TERM_CONCEPT t ON t.TERM_ID = m.TERM_ID
+      WHERE m.WORKFLOW_ID = :id`,
+    { id: Number(id) },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+  return r.rows?.[0] ? rowToMapping(r.rows[0]) : null;
+}
+
+export async function listMappings({ department, status, limit = 1000 }) {
+  return withDhaConnection(async connection => {
+    const r = await connection.execute(
+      `SELECT *
+         FROM (
+           SELECT ${SELECT_COLUMNS}
+             FROM CARE.DHA_MAPPING_WORKFLOW m
+             JOIN CARE.DHA_TERM_CONCEPT t ON t.TERM_ID = m.TERM_ID
+            WHERE (:department IS NULL OR m.DEPARTMENT = :department)
+              AND (:status IS NULL OR m.STATUS = :status)
+            ORDER BY m.UPDATED_DATE DESC, m.WORKFLOW_ID DESC
+         )
+        WHERE ROWNUM <= :lim`,
+      {
+        department: department || null,
+        status: status || null,
+        lim: Math.min(5000, Math.max(1, Number(limit) || 1000)),
+      },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    return r.rows.map(rowToMapping);
+  });
+}
+
+export async function getMapping(id) {
+  return withDhaConnection(connection => getMappingWithConnection(connection, id));
+}
+
+export async function createMapping({ department, careCode, termId, actor }) {
+  const expectedSystem = SYSTEM_BY_DEPARTMENT[department];
+  if (!expectedSystem) throw httpError(400, "Unsupported mapping department.");
+
+  const target = targetForDepartment(department);
+  const careRecord = await getSourceRecordByCode({ department, careCode });
+  if (careRecord.activityStatus === "INACTIVE") {
+    throw httpError(409, "Inactive Care records cannot receive a new terminology mapping.");
+  }
+
+  return withDhaConnection(async connection => {
+    const term = await connection.execute(
+      `SELECT
+         TERM_ID AS "termId", SOURCE_SYSTEM AS "system",
+         SOURCE_CONCEPT_ID AS "code", CONCEPT_NAME AS "display",
+         ACTIVE_FLAG AS "activeFlag"
+       FROM CARE.DHA_TERM_CONCEPT
+       WHERE TERM_ID = :term_id`,
+      { term_id: Number(termId) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const t = term.rows?.[0];
+    if (!t) throw httpError(404, "Terminology concept was not found.");
+    if (t.activeFlag !== "Y") {
+      throw httpError(409, "Retired/inactive terminology concepts cannot be used for a new mapping.");
+    }
+    if (t.system !== expectedSystem) {
+      throw httpError(400, `${department} mappings must use ${expectedSystem}, not ${t.system}.`);
+    }
+
+    const duplicate = await connection.execute(
+      `SELECT WORKFLOW_ID AS "workflowId", STATUS AS "status"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE TARGET_TABLE = :target_table
+          AND TARGET_KEY_COLUMN = :target_key_column
+          AND TARGET_KEY_VALUE = :target_key_value
+          AND TERM_ID = :term_id
+          AND STATUS NOT IN ('CANCELLED','FAILED')
+          AND ROWNUM = 1`,
+      {
+        target_table: target.table,
+        target_key_column: target.keyColumn,
+        target_key_value: String(careCode).slice(0, 100),
+        term_id: Number(termId),
+      },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    if (duplicate.rows?.length) {
+      throw httpError(409, `This mapping already exists with status ${duplicate.rows[0].status}.`);
+    }
+
+    const out = await connection.execute(
+      `INSERT INTO CARE.DHA_MAPPING_WORKFLOW
+      (
+        DEPARTMENT, TARGET_TABLE, TARGET_KEY_COLUMN, TARGET_KEY_VALUE,
+        CARE_DESCRIPTION, TERM_ID, STATUS,
+        MAPPED_BY, MAPPED_DATE, CREATED_DATE, UPDATED_DATE
+      )
+      VALUES
+      (
+        :department, :target_table, :target_key_column, :target_key_value,
+        :care_description, :term_id, 'DRAFT',
+        :mapped_by, SYSDATE, SYSDATE, SYSDATE
+      )
+      RETURNING WORKFLOW_ID INTO :workflow_id`,
+      {
+        department,
+        target_table: target.table,
+        target_key_column: target.keyColumn,
+        target_key_value: String(careCode).slice(0, 100),
+        care_description: String(careRecord.description).slice(0, 500),
+        term_id: Number(termId),
+        mapped_by: String(actor.username).slice(0, 100),
+        workflow_id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
+      },
+      { autoCommit: true }
+    );
+
+    return await getMappingWithConnection(connection, out.outBinds.workflow_id[0]);
+  });
+}
+
+export async function submitMapping({ id, actor }) {
+  return withDhaConnection(async connection => {
+    const r = await connection.execute(
+      `UPDATE CARE.DHA_MAPPING_WORKFLOW
+          SET STATUS = 'SUBMITTED',
+              SUBMITTED_BY = :submitted_by,
+              SUBMITTED_DATE = SYSDATE,
+              RETURNED_BY = NULL,
+              RETURNED_DATE = NULL,
+              RETURN_REASON = NULL,
+              UPDATED_DATE = SYSDATE
+        WHERE WORKFLOW_ID = :id
+          AND STATUS IN ('DRAFT','RETURNED')`,
+      {
+        submitted_by: String(actor.username).slice(0, 100),
+        id: Number(id),
+      },
+      { autoCommit: true }
+    );
+    if (r.rowsAffected !== 1) {
+      throw httpError(409, "Only draft/returned mappings can be submitted.");
+    }
+    return await getMappingWithConnection(connection, id);
+  });
+}
+
+export async function reviewMapping({ id, decision, comment, actor }) {
+  if (!["APPROVE", "RETURN"].includes(decision)) throw httpError(400, "Invalid review decision.");
+  if (decision === "RETURN" && !String(comment || "").trim()) {
+    throw httpError(400, "A return reason is required.");
+  }
+
+  return withDhaConnection(async connection => {
+    const current = await connection.execute(
+      `SELECT STATUS AS "status", MAPPED_BY AS "mappedBy"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE WORKFLOW_ID = :id
+        FOR UPDATE`,
+      { id: Number(id) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const m = current.rows?.[0];
+    if (!m) {
+      await connection.rollback();
+      throw httpError(404, "Mapping was not found.");
+    }
+    if (m.status !== "SUBMITTED") {
+      await connection.rollback();
+      throw httpError(409, "Only submitted mappings can be reviewed.");
+    }
+    if (m.mappedBy === actor.username) {
+      await connection.rollback();
+      throw httpError(403, "Separation of duties: you cannot approve your own mapping.");
+    }
+
+    if (decision === "APPROVE") {
+      await connection.execute(
+        `UPDATE CARE.DHA_MAPPING_WORKFLOW
+            SET STATUS = 'APPROVED',
+                APPROVED_BY = :approved_by,
+                APPROVED_DATE = SYSDATE,
+                COMMENTS = :comments,
+                RETURNED_BY = NULL,
+                RETURNED_DATE = NULL,
+                RETURN_REASON = NULL,
+                UPDATED_DATE = SYSDATE
+          WHERE WORKFLOW_ID = :id`,
+        {
+          approved_by: String(actor.username).slice(0, 100),
+          comments: String(comment || "").slice(0, 1000) || null,
+          id: Number(id),
+        }
+      );
+    } else {
+      await connection.execute(
+        `UPDATE CARE.DHA_MAPPING_WORKFLOW
+            SET STATUS = 'RETURNED',
+                APPROVED_BY = NULL,
+                APPROVED_DATE = NULL,
+                RETURNED_BY = :returned_by,
+                RETURNED_DATE = SYSDATE,
+                RETURN_REASON = :return_reason,
+                UPDATED_DATE = SYSDATE
+          WHERE WORKFLOW_ID = :id`,
+        {
+          returned_by: String(actor.username).slice(0, 100),
+          return_reason: String(comment).slice(0, 1000),
+          id: Number(id),
+        }
+      );
+    }
+
+    await connection.commit();
+    return await getMappingWithConnection(connection, id);
+  });
+}
