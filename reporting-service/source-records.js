@@ -97,9 +97,7 @@ async function queryOracle(department, q, limit) {
             PR_FORM_CODE AS "formCode",
             ST_FORMU AS "formulation",
             PACKDESC AS "packDesc",
-            PR_UNIT_BASE AS "baseUnit",
-            DHA_PROD_CODE AS "existingDhaCode",
-            DHA_PROD_DESC AS "existingDhaDesc"
+            PR_UNIT_BASE AS "baseUnit"
           FROM QUEST.PR_PRODUCT
           WHERE ISDRUG = 'Y'
             AND (
@@ -127,8 +125,6 @@ async function queryOracle(department, q, limit) {
           formulation: x.formulation,
           packDesc: x.packDesc,
           baseUnit: x.baseUnit,
-          existingDhaCode: x.existingDhaCode,
-          existingDhaDesc: x.existingDhaDesc,
         },
       }));
     }

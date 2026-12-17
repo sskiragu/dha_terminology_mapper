@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@prisma/client": "6.19.0",
-    "bcryptjs": "2.4.3",
+    "bcryptjs": "^3.0.3",
     "csv-parse": "6.1.0",
     "jose": "6.1.2",
     "ldapts": "8.0.9",
