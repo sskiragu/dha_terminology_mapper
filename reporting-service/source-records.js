@@ -63,7 +63,7 @@ function activityPredicate(column, activity, prefix) {
   return "";
 }
 
-async function pharmacyRecords(connection, { q, activity, category, page, pageSize }) {
+async function pharmacyRecords(connection, { q, activity, category, mappingState, page, pageSize }) {
   const pg = safePage(page, pageSize);
   const activeColumn = process.env.PHARMACY_ACTIVE_COLUMN?.trim();
   if (activeColumn && !/^[A-Z0-9_]+$/i.test(activeColumn)) {
@@ -80,6 +80,11 @@ async function pharmacyRecords(connection, { q, activity, category, page, pageSi
            OR UPPER(p.PR_PROD_DESC) LIKE '%' || UPPER(:q) || '%'
            OR UPPER(NVL(s.SUB_CAT_DESC, '')) LIKE '%' || UPPER(:q) || '%')
       AND (:category IS NULL OR p.ST_SUB_CATG = :category)
+      AND (
+        :mapping_state IS NULL
+        OR (:mapping_state = 'UNMAPPED' AND mw.MAPPING_STATUS IS NULL)
+        OR mw.MAPPING_STATUS = :mapping_state
+      )
       ${activitySql}
   `;
 
@@ -93,8 +98,19 @@ async function pharmacyRecords(connection, { q, activity, category, page, pageSi
        ) s
          ON s.SUB_CAT_CODE = p.ST_SUB_CATG
         AND s.PR_CATG_CODE = p.ST_CATG
+       LEFT JOIN (
+         SELECT
+           TARGET_KEY_VALUE,
+           MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
+         FROM CARE.DHA_MAPPING_WORKFLOW
+         WHERE DEPARTMENT = 'PHARMACY'
+           AND TARGET_TABLE = 'PR_PRODUCT'
+           AND TARGET_KEY_COLUMN = 'PR_PROD_CODE'
+         GROUP BY TARGET_KEY_VALUE
+       ) mw
+         ON mw.TARGET_KEY_VALUE = p.PR_PROD_CODE
        ${whereSql}`,
-    { q: q || null, category: category || null },
+    { q: q || null, category: category || null, mapping_state: mappingState || null },
     { outFormat: oracledb.OUT_FORMAT_OBJECT }
   );
 
@@ -115,7 +131,8 @@ async function pharmacyRecords(connection, { q, activity, category, page, pageSi
              p.TERM_ID AS "existingTermId",
              p.ST_CATG AS "categoryGroup",
              p.ST_SUB_CATG AS "categoryCode",
-             s.SUB_CAT_DESC AS "categoryName"
+             s.SUB_CAT_DESC AS "categoryName",
+             mw.MAPPING_STATUS AS "mappingState"
            FROM QUEST.PR_PRODUCT p
            LEFT JOIN (
              SELECT SUB_CAT_CODE, PR_CATG_CODE, MAX(SUB_CAT_DESC) AS SUB_CAT_DESC
@@ -124,13 +141,24 @@ async function pharmacyRecords(connection, { q, activity, category, page, pageSi
            ) s
              ON s.SUB_CAT_CODE = p.ST_SUB_CATG
             AND s.PR_CATG_CODE = p.ST_CATG
+           LEFT JOIN (
+             SELECT
+               TARGET_KEY_VALUE,
+               MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
+             FROM CARE.DHA_MAPPING_WORKFLOW
+             WHERE DEPARTMENT = 'PHARMACY'
+               AND TARGET_TABLE = 'PR_PRODUCT'
+               AND TARGET_KEY_COLUMN = 'PR_PROD_CODE'
+             GROUP BY TARGET_KEY_VALUE
+           ) mw
+             ON mw.TARGET_KEY_VALUE = p.PR_PROD_CODE
            ${whereSql}
            ORDER BY p.PR_PROD_DESC, p.PR_PROD_CODE
          ) src
          WHERE ROWNUM <= :end_row
        )
        WHERE "rn" > :start_row`,
-    { q: q || null, category: category || null, end_row: pg.endRow, start_row: pg.startRow },
+    { q: q || null, category: category || null, mapping_state: mappingState || null, end_row: pg.endRow, start_row: pg.startRow },
     { outFormat: oracledb.OUT_FORMAT_OBJECT }
   );
 
@@ -149,6 +177,7 @@ async function pharmacyRecords(connection, { q, activity, category, page, pageSi
         categoryGroup: x.categoryGroup,
         categoryCode: x.categoryCode,
         categoryName: x.categoryName,
+        mappingState: x.mappingState || "UNMAPPED",
       },
     })),
     total: Number(count.rows?.[0]?.total || 0),
@@ -156,7 +185,7 @@ async function pharmacyRecords(connection, { q, activity, category, page, pageSi
   };
 }
 
-async function laboratoryRecords(connection, { q, activity, category, page, pageSize }) {
+async function laboratoryRecords(connection, { q, activity, category, mappingState, page, pageSize }) {
   const pg = safePage(page, pageSize);
   const activitySql = activityPredicate("oi.OI_PROC_ACTIVE", activity, "LABORATORY");
   const whereSql = `
@@ -166,6 +195,11 @@ async function laboratoryRecords(connection, { q, activity, category, page, page
            OR UPPER(oi.OI_PROC_SEQ_DES) LIKE '%' || UPPER(:q) || '%'
            OR UPPER(NVL(oi.OI_PROC_GRP_DES, '')) LIKE '%' || UPPER(:q) || '%')
       AND (:category IS NULL OR oi.OI_PROC_GRP_CD = :category)
+      AND (
+        :mapping_state IS NULL
+        OR (:mapping_state = 'UNMAPPED' AND mw.MAPPING_STATUS IS NULL)
+        OR mw.MAPPING_STATUS = :mapping_state
+      )
       ${activitySql}
   `;
 
@@ -174,10 +208,21 @@ async function laboratoryRecords(connection, { q, activity, category, page, page
        FROM (
          SELECT oi.OI_PROC_SEQ_NO
          FROM CARE.ORG_INS_PROCEDURE oi
+         LEFT JOIN (
+           SELECT
+             TARGET_KEY_VALUE,
+             MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
+           FROM CARE.DHA_MAPPING_WORKFLOW
+           WHERE DEPARTMENT = 'LABORATORY'
+             AND TARGET_TABLE = 'ORG_INS_PROCEDURE'
+             AND TARGET_KEY_COLUMN = 'OI_PROC_SEQ_NO'
+           GROUP BY TARGET_KEY_VALUE
+         ) mw
+           ON mw.TARGET_KEY_VALUE = TO_CHAR(oi.OI_PROC_SEQ_NO)
          ${whereSql}
          GROUP BY oi.OI_PROC_SEQ_NO
        )`,
-    { q: q || null, category: category || null },
+    { q: q || null, category: category || null, mapping_state: mappingState || null },
     { outFormat: oracledb.OUT_FORMAT_OBJECT }
   );
 
@@ -195,8 +240,20 @@ async function laboratoryRecords(connection, { q, activity, category, page, page
              MAX(oi.OI_PROC_GRP_DES) AS "categoryName",
              COUNT(*) AS "organizationRows",
              COUNT(DISTINCT oi.OI_PROC_GRP_CD) AS "groupVariants",
-             COUNT(DISTINCT oi.OI_PROC_SEQ_DES) AS "descriptionVariants"
+             COUNT(DISTINCT oi.OI_PROC_SEQ_DES) AS "descriptionVariants",
+             MAX(mw.MAPPING_STATUS) AS "mappingState"
            FROM CARE.ORG_INS_PROCEDURE oi
+           LEFT JOIN (
+             SELECT
+               TARGET_KEY_VALUE,
+               MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
+             FROM CARE.DHA_MAPPING_WORKFLOW
+             WHERE DEPARTMENT = 'LABORATORY'
+               AND TARGET_TABLE = 'ORG_INS_PROCEDURE'
+               AND TARGET_KEY_COLUMN = 'OI_PROC_SEQ_NO'
+             GROUP BY TARGET_KEY_VALUE
+           ) mw
+             ON mw.TARGET_KEY_VALUE = TO_CHAR(oi.OI_PROC_SEQ_NO)
            ${whereSql}
            GROUP BY oi.OI_PROC_SEQ_NO
            ORDER BY MAX(oi.OI_PROC_SEQ_DES), oi.OI_PROC_SEQ_NO
@@ -204,7 +261,7 @@ async function laboratoryRecords(connection, { q, activity, category, page, page
          WHERE ROWNUM <= :end_row
        )
        WHERE "rn" > :start_row`,
-    { q: q || null, category: category || null, end_row: pg.endRow, start_row: pg.startRow },
+    { q: q || null, category: category || null, mapping_state: mappingState || null, end_row: pg.endRow, start_row: pg.startRow },
     { outFormat: oracledb.OUT_FORMAT_OBJECT }
   );
 
@@ -220,6 +277,7 @@ async function laboratoryRecords(connection, { q, activity, category, page, page
         organizationRows: Number(x.organizationRows || 0),
         groupVariants: Number(x.groupVariants || 0),
         descriptionVariants: Number(x.descriptionVariants || 0),
+        mappingState: x.mappingState || "UNMAPPED",
       },
     })),
     total: Number(count.rows?.[0]?.total || 0),
@@ -256,6 +314,7 @@ async function customDepartmentRecords(connection, { department, q, activity, pa
     attributes: x.attributesJson ? JSON.parse(x.attributesJson) : {},
   }));
   if (activity !== "ALL") rows = rows.filter(x => x.activityStatus === activity);
+  if (mappingState) rows = rows.filter(x => String(x.attributes?.mappingState || "UNMAPPED") === String(mappingState));
   const total = rows.length;
   rows = rows.slice(pg.startRow, pg.endRow);
   return { records: rows, total, ...pg };
@@ -326,6 +385,7 @@ export async function getSourceRecords({
   q = "",
   activity = "ALL",
   category = "",
+  mappingState = "",
   page = 1,
   pageSize = 50,
 }) {
@@ -338,6 +398,7 @@ export async function getSourceRecords({
       q: String(q || "").trim(),
       activity: String(activity || "ALL").toUpperCase(),
       category: String(category || "").trim(),
+      mappingState: String(mappingState || "").trim().toUpperCase(),
       page: pg.page,
       pageSize: pg.pageSize,
     });
