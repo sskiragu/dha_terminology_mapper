@@ -15,6 +15,7 @@ import {
   submitMapping,
   reviewMapping,
   applyMapping,
+  revokeApproval,
 } from "./mappings.js";
 
 const app = express();
@@ -109,6 +110,14 @@ app.post("/mappings/:id/review", auth, asyncRoute(async (req, res) => {
 app.post("/mappings/:id/apply", auth, asyncRoute(async (req, res) => {
   res.json(await applyMapping({
     id: req.params.id,
+    actor: req.body.actor,
+  }));
+}));
+
+app.post("/mappings/:id/revoke-approval", auth, asyncRoute(async (req, res) => {
+  res.json(await revokeApproval({
+    id: req.params.id,
+    reason: req.body.reason,
     actor: req.body.actor,
   }));
 }));
