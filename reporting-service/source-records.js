@@ -285,7 +285,7 @@ async function laboratoryRecords(connection, { q, activity, category, mappingSta
   };
 }
 
-async function customDepartmentRecords(connection, { department, q, activity, page, pageSize }) {
+async function customDepartmentRecords(connection, { department, q, activity, mappingState, page, pageSize }) {
   const file = department === "RADIOLOGY" ? process.env.RADIOLOGY_SQL_FILE : null;
   const sql = file && customSql(file);
   const pg = safePage(page, pageSize);
@@ -412,6 +412,7 @@ export async function getSourceRecords({
   if (q) rows = rows.filter(x => `${x.careCode} ${x.description} ${x.attributes?.categoryName || ""}`.toUpperCase().includes(String(q).toUpperCase()));
   if (category) rows = rows.filter(x => String(x.attributes?.categoryCode || "") === String(category));
   if (activity !== "ALL") rows = rows.filter(x => x.activityStatus === activity);
+  if (mappingState) rows = rows.filter(x => String(x.attributes?.mappingState || "UNMAPPED") === String(mappingState));
   const total = rows.length;
   rows = rows.slice(pg.startRow, pg.endRow);
   return { records: rows, total, ...pg, totalPages: Math.max(1, Math.ceil(total / pg.pageSize)) };
