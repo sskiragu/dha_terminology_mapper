@@ -7,6 +7,7 @@ const permissions = [
   ['mapping.create', 'Create mappings'],
   ['mapping.submit', 'Submit mappings'],
   ['mapping.review', 'Approve/return mappings'],
+  ['mapping.apply', 'Apply approved mappings to Care2000 master data'],
   ['mapping.export', 'Export approved mappings'],
   ['terminology.search', 'Search terminology'],
   ['terminology.import', 'Import terminology packages'],
@@ -57,6 +58,11 @@ await upsertRole('LAB_MAPPER', mapperKeys, 'Laboratory terminology mapper');
 await upsertRole('LAB_HEAD', headKeys, 'Laboratory mapping reviewer');
 await upsertRole('RADIOLOGY_MAPPER', mapperKeys, 'Radiology terminology mapper');
 await upsertRole('RADIOLOGY_HEAD', headKeys, 'Radiology mapping reviewer');
+await upsertRole(
+  'INTEGRATION_APPLIER',
+  ['mapping.view', 'mapping.apply', 'mapping.export', 'terminology.search', 'source.read'],
+  'Authorized ICT/integration operator who applies approved TERM_ID mappings to Care2000'
+);
 
 if (process.env.SENNIGHT_API_KEY) {
   const { createHash } = await import('node:crypto');
