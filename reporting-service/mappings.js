@@ -18,17 +18,23 @@ function targetForDepartment(department) {
     return { table: "PR_PRODUCT", keyColumn: "PR_PROD_CODE" };
   }
 
-  const prefix = department === "LABORATORY" ? "LAB" : "RADIOLOGY";
-  const table = process.env[`${prefix}_TARGET_TABLE`]?.trim();
-  const keyColumn = process.env[`${prefix}_TARGET_KEY_COLUMN`]?.trim();
+  if (department === "LABORATORY") {
+    return {
+      table: (process.env.LAB_TARGET_TABLE || "ORG_INS_PROCEDURE").trim().toUpperCase(),
+      keyColumn: (process.env.LAB_TARGET_KEY_COLUMN || "OI_PROC_SEQ_NO").trim().toUpperCase(),
+    };
+  }
+
+  const table = process.env.RADIOLOGY_TARGET_TABLE?.trim();
+  const keyColumn = process.env.RADIOLOGY_TARGET_KEY_COLUMN?.trim();
   if (!table || !keyColumn) {
     throw httpError(
       409,
-      `${department} target table/key is not configured yet. Confirm the Care2000 master table first.`
+      "RADIOLOGY target table/key is not configured yet. Confirm the Care2000 master table first."
     );
   }
   if (!/^[A-Z0-9_]+$/i.test(table) || !/^[A-Z0-9_]+$/i.test(keyColumn)) {
-    throw httpError(500, `${department} target table/key configuration is invalid.`);
+    throw httpError(500, "RADIOLOGY target table/key configuration is invalid.");
   }
   return { table: table.toUpperCase(), keyColumn: keyColumn.toUpperCase() };
 }
