@@ -21,10 +21,18 @@ function when(v?: string | null) {
   return new Date(v).toLocaleString();
 }
 
-export default function ApplyApprovedTable() {
+export default function ApplyApprovedTable({
+  canApply,
+  canReview,
+}: {
+  canApply: boolean;
+  canReview: boolean;
+}) {
   const [rows, setRows] = useState<Mapping[]>([]);
   const [message, setMessage] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [returningId, setReturningId] = useState<string | null>(null);
+  const [returnReason, setReturnReason] = useState("");
 
   async function load() {
     setMessage("");
@@ -64,19 +72,51 @@ export default function ApplyApprovedTable() {
     }
   }
 
+  async function returnForCorrection(row: Mapping) {
+    const reason = returnReason.trim();
+    if (reason.length < 3) {
+      setMessage("Enter a clear correction reason before returning the mapping.");
+      return;
+    }
+
+    setBusyId(row.id);
+    setMessage("");
+    try {
+      const r = await fetch(`/api/mappings/${row.id}/revoke-approval`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setMessage(j.error || "Return for correction failed");
+        return;
+      }
+      setReturningId(null);
+      setReturnReason("");
+      setMessage(
+        `Returned ${j.careCode} for correction. It can now be corrected and resubmitted for approval.`
+      );
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <section className="hero-panel">
         <div>
-          <div className="eyebrow">Controlled write-back</div>
-          <h1 className="page-title">Apply approved mappings to Care2000</h1>
+          <div className="eyebrow">Approved mapping control</div>
+          <h1 className="page-title">Approved mappings</h1>
           <p className="page-subtitle">
-            Only department-approved mappings appear here. Pharmacy write-back updates
-            <b> QUEST.PR_PRODUCT.TERM_ID</b> and records who applied it and when.
+            Department reviewers can return an approved mapping for correction before write-back.
+            Authorized integration users can apply a verified Pharmacy mapping to
+            <b> QUEST.PR_PRODUCT.TERM_ID</b>.
           </p>
         </div>
         <span className="status-pill bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
-          {rows.length} READY
+          {rows.length} APPROVED
         </span>
       </section>
 
@@ -85,9 +125,9 @@ export default function ApplyApprovedTable() {
       <section className="card overflow-hidden">
         <div className="card-header">
           <div>
-            <h2 className="section-title">Approved and ready to apply</h2>
+            <h2 className="section-title">Approved and awaiting final action</h2>
             <p className="section-copy">
-              Existing different TERM_ID values are never overwritten automatically.
+              A different existing Care TERM_ID is never overwritten automatically.
             </p>
           </div>
           <button onClick={load} className="btn-secondary">Refresh</button>
@@ -101,7 +141,7 @@ export default function ApplyApprovedTable() {
                 <th>Department</th>
                 <th>Approved mapping</th>
                 <th>Approved by</th>
-                <th>Action</th>
+                <th>Final action</th>
               </tr>
             </thead>
             <tbody>
@@ -123,15 +163,67 @@ export default function ApplyApprovedTable() {
                     <div>{row.approvedBy?.displayName || "—"}</div>
                     <div className="text-xs text-slate-500 mt-1">{when(row.approvedAt)}</div>
                   </td>
-                  <td>
-                    <button
-                      className="btn-primary"
-                      disabled={busyId !== null || row.department !== "PHARMACY"}
-                      onClick={() => apply(row)}
-                      title={row.department !== "PHARMACY" ? "Automated write-back is currently enabled for Pharmacy only" : ""}
-                    >
-                      {busyId === row.id ? "Applying…" : "Apply to Care"}
-                    </button>
+                  <td className="min-w-[250px]">
+                    <div className="flex flex-wrap gap-2">
+                      {canApply && (
+                        <button
+                          className="btn-primary"
+                          disabled={busyId !== null || row.department !== "PHARMACY"}
+                          onClick={() => apply(row)}
+                          title={row.department !== "PHARMACY" ? "Automated write-back is currently enabled for Pharmacy only" : ""}
+                        >
+                          {busyId === row.id ? "Working…" : "Apply to Care"}
+                        </button>
+                      )}
+                      {canReview && (
+                        <button
+                          className="btn-secondary"
+                          disabled={busyId !== null}
+                          onClick={() => {
+                            setReturningId(returningId === row.id ? null : row.id);
+                            setReturnReason("");
+                            setMessage("");
+                          }}
+                        >
+                          Return for correction
+                        </button>
+                      )}
+                    </div>
+
+                    {canReview && returningId === row.id && (
+                      <div className="mt-3 p-3 rounded-xl border border-amber-200 bg-amber-50/60">
+                        <label className="field-label">
+                          Correction reason
+                          <textarea
+                            className="input mt-1 min-h-20"
+                            value={returnReason}
+                            onChange={e => setReturnReason(e.target.value)}
+                            placeholder="Explain what must be corrected before this mapping can be approved again."
+                            maxLength={1000}
+                            autoFocus
+                          />
+                        </label>
+                        <div className="flex gap-2 mt-2">
+                          <button
+                            className="btn-secondary"
+                            disabled={busyId !== null}
+                            onClick={() => returnForCorrection(row)}
+                          >
+                            {busyId === row.id ? "Returning…" : "Confirm return"}
+                          </button>
+                          <button
+                            className="btn-danger-ghost"
+                            disabled={busyId !== null}
+                            onClick={() => {
+                              setReturningId(null);
+                              setReturnReason("");
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -141,7 +233,9 @@ export default function ApplyApprovedTable() {
           {rows.length === 0 && (
             <div className="empty-state">
               <div className="font-semibold text-slate-600">No approved mappings waiting</div>
-              <div className="text-xs mt-1">Approved mappings will appear here before they are written to Care2000.</div>
+              <div className="text-xs mt-1">
+                Newly approved mappings will appear here until they are applied or returned for correction.
+              </div>
             </div>
           )}
         </div>
