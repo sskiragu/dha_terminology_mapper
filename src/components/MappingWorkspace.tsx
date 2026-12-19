@@ -218,6 +218,8 @@ export default function MappingWorkspace({ session }: { session: Session }) {
           <span className="status-pill bg-blue-50 text-blue-700 ring-1 ring-blue-200">2 · SUBMITTED</span>
           <span>→</span>
           <span className="status-pill bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">3 · APPROVED</span>
+          <span>→</span>
+          <span className="status-pill bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">4 · APPLIED</span>
         </div>
       </section>
 
@@ -269,6 +271,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
               <tr>
                 <th className="text-left p-3">Care code</th>
                 <th className="text-left p-3">Description</th>
+                <th className="text-left p-3">Care TERM_ID</th>
                 <th className="text-left p-3">Status</th>
               </tr>
             </thead>
@@ -289,6 +292,15 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                     </button>
                   </td>
                   <td className="p-3">{r.description}</td>
+                  <td className="p-3">
+                    {r.attributes?.existingTermId ? (
+                      <span className="status-pill bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">
+                        {String(r.attributes.existingTermId)}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
                   <td className="p-3">{r.activityStatus}</td>
                 </tr>
               ))}
@@ -307,8 +319,30 @@ export default function MappingWorkspace({ session }: { session: Session }) {
               {selected.careCode} · {selected.description}
             </h2>
 
+            {selected.attributes?.existingTermId ? (
+              <div className="mt-3 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-indigo-600">
+                  Care2000 synchronized
+                </div>
+                <div className="mt-1 font-semibold text-indigo-950">
+                  TERM_ID {String(selected.attributes.existingTermId)}
+                </div>
+                <div className="text-xs text-indigo-700 mt-1">
+                  This value is currently stored in QUEST.PR_PRODUCT.TERM_ID.
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 p-3 rounded-xl border border-slate-200 bg-slate-50">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">
+                  Care2000 TERM_ID
+                </div>
+                <div className="mt-1 text-sm text-slate-600">Not yet applied to the Care master record.</div>
+              </div>
+            )}
+
             <div className="mt-3 p-3 bg-slate-50 rounded-lg text-xs break-words">
               {Object.entries(selected.attributes || {})
+                .filter(([k]) => k !== "existingTermId")
                 .map(([k, v]) => `${k}: ${String(v ?? "")}`)
                 .join(" · ") || "No extra source attributes"}
             </div>
