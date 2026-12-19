@@ -78,6 +78,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
   const [message, setMessage] = useState("");
   const [mappings, setMappings] = useState<Mapping[]>([]);
   const [busyTermId, setBusyTermId] = useState<number | null>(null);
+  const [correctingId, setCorrectingId] = useState<string | null>(null);
 
   const standard = terminologyFor(department);
   const canMap =
@@ -152,19 +153,26 @@ export default function MappingWorkspace({ session }: { session: Session }) {
     () => (selected ? mappings.filter(m => m.careCode === selected.careCode) : []),
     [selected, mappings]
   );
+  const hasReturnedMapping = selectedMappings.some(m => m.status === "RETURNED");
 
   async function map(term: Term) {
     if (!selected) return;
     setBusyTermId(term.termId);
     try {
-      const r = await fetch("/api/mappings", {
+      const url = correctingId
+        ? `/api/mappings/${correctingId}/correct`
+        : "/api/mappings";
+      const body = correctingId
+        ? { termId: term.termId }
+        : {
+            department,
+            careCode: selected.careCode,
+            termId: term.termId,
+          };
+      const r = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          department,
-          careCode: selected.careCode,
-          termId: term.termId,
-        }),
+        body: JSON.stringify(body),
       });
       const j = await r.json();
       if (!r.ok) {
@@ -172,6 +180,10 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         return;
       }
       await loadMappings();
+      if (correctingId) {
+        setCorrectingId(null);
+        setMessage("Correction saved as DRAFT. Review it, then submit for approval.");
+      }
     } finally {
       setBusyTermId(null);
     }
@@ -368,7 +380,27 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                         <b>Correction required:</b> {m.reviewComment}
                       </div>
                     )}
-                    {(m.status === "DRAFT" || m.status === "RETURNED") && canMap && (
+                    {m.status === "RETURNED" && canMap && (
+                      <div className="mt-3">
+                        <button
+                          onClick={() => {
+                            setCorrectingId(m.id);
+                            setTermQ("");
+                            setTerms([]);
+                            setMessage("Search for the correct terminology concept below, then choose Use as correction.");
+                          }}
+                          className="btn-secondary"
+                        >
+                          Choose replacement TERM_ID
+                        </button>
+                        {correctingId === m.id && (
+                          <div className="mt-2 text-xs font-semibold text-blue-700">
+                            Correction mode active for this workflow.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {m.status === "DRAFT" && canMap && (
                       <button
                         onClick={() => submit(m.id)}
                         className="btn-primary mt-3"
@@ -385,7 +417,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
               <>
                 <div className="flex items-center justify-between mt-5">
                   <h3 className="font-semibold">
-                    Search {standard.replaceAll("_", " ")}
+                    {correctingId ? "Select replacement" : "Search"} {standard.replaceAll("_", " ")}
                   </h3>
                   <button
                     type="button"
@@ -397,7 +429,11 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                 </div>
 
                 <p className="text-xs text-slate-500 mt-1">
-                  Only active terminology concepts are shown for new mappings.
+                  {correctingId
+                    ? "Choose the corrected active terminology concept. This will change the returned workflow back to DRAFT."
+                    : hasReturnedMapping
+                      ? "This Care record has a returned mapping. Select Choose replacement TERM_ID above before creating another mapping."
+                      : "Only active terminology concepts are shown for new mappings."}
                 </p>
 
                 <input
@@ -417,10 +453,12 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                       <div className="mt-1">{t.display}</div>
                       <button
                         onClick={() => map(t)}
-                        disabled={busyTermId !== null}
+                        disabled={busyTermId !== null || (hasReturnedMapping && !correctingId)}
                         className="btn-secondary mt-3 disabled:opacity-50"
                       >
-                        {busyTermId === t.termId ? "Creating draft…" : "Create draft"}
+                        {busyTermId === t.termId
+                          ? correctingId ? "Saving correction…" : "Creating draft…"
+                          : correctingId ? "Use as correction" : "Create draft"}
                       </button>
                     </div>
                   ))}
