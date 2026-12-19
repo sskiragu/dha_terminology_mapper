@@ -7,60 +7,25 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const demo = {
   PHARMACY: [
-    {
-      careCode: "000123",
-      description: "AMOXICILLIN 500MG CAP",
-      activityStatus: "ACTIVE",
-      attributes: {
-        genericCode: "",
-        formCode: "",
-        formulation: "Capsule",
-        packDesc: "",
-        baseUnit: "",
-        existingDhaCode: "",
-        existingDhaDesc: "",
-      },
-    },
-    {
-      careCode: "000124",
-      description: "PARACETAMOL 500MG TAB",
-      activityStatus: "ACTIVE",
-      attributes: { formulation: "Tablet" },
-    },
+    { careCode: "000123", description: "AMOXICILLIN 500MG CAP", activityStatus: "ACTIVE", attributes: { categoryCode: "PENICILLIN", categoryName: "ANTIBIOTIC - PENICILLINS" } },
+    { careCode: "000124", description: "PARACETAMOL 500MG TAB", activityStatus: "ACTIVE", attributes: { categoryCode: "ANALGESICN", categoryName: "ANALGESICS(NSAID)" } },
   ],
   LABORATORY: [
-    {
-      careCode: "40323",
-      description: "URINE ROUTINE",
-      activityStatus: "ACTIVE",
-      attributes: { specimen: "Urine" },
-    },
-    {
-      careCode: "40110",
-      description: "SERUM CREATININE",
-      activityStatus: "ACTIVE",
-      attributes: { specimen: "Serum/Plasma" },
-    },
+    { careCode: "40323", description: "URINE ROUTINE", activityStatus: "ACTIVE", attributes: { categoryCode: "UR", categoryName: "URINALYSIS" } },
+    { careCode: "40110", description: "SERUM CREATININE", activityStatus: "ACTIVE", attributes: { categoryCode: "PB", categoryName: "BIOCHEMISTRY" } },
   ],
   RADIOLOGY: [
-    {
-      careCode: "RAD101",
-      description: "CHEST X-RAY PA",
-      activityStatus: "ACTIVE",
-      attributes: { note: "Demo only; confirm Care2000 radiology master." },
-    },
+    { careCode: "RAD101", description: "CHEST X-RAY PA", activityStatus: "ACTIVE", attributes: { note: "Demo only; confirm Care2000 radiology master." } },
   ],
 };
 
-function normalizedStatus(raw) {
+function normalizedStatus(raw, prefix = "PHARMACY") {
   if (raw === null || raw === undefined || raw === "") return "UNKNOWN";
   const v = String(raw).trim().toUpperCase();
-  const active = (process.env.PHARMACY_ACTIVE_VALUES || "Y,A,1")
-    .split(",")
-    .map(x => x.trim().toUpperCase());
-  const inactive = (process.env.PHARMACY_INACTIVE_VALUES || "N,I,0")
-    .split(",")
-    .map(x => x.trim().toUpperCase());
+  const active = (process.env[`${prefix}_ACTIVE_VALUES`] || "Y,A,1")
+    .split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
+  const inactive = (process.env[`${prefix}_INACTIVE_VALUES`] || "N,I,0")
+    .split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
   if (active.includes(v)) return "ACTIVE";
   if (inactive.includes(v)) return "INACTIVE";
   return "UNKNOWN";
@@ -72,134 +37,340 @@ function customSql(file) {
   return fs.readFileSync(p, "utf8");
 }
 
-async function queryOracle(department, q, limit) {
-  return withReadConnection(async connection => {
-    if (department === "PHARMACY") {
-      const activeColumn = process.env.PHARMACY_ACTIVE_COLUMN?.trim();
-      if (activeColumn && !/^[A-Z0-9_]+$/i.test(activeColumn)) {
-        const e = new Error("Invalid PHARMACY_ACTIVE_COLUMN.");
-        e.status = 500;
-        throw e;
-      }
+function safePage(page, pageSize) {
+  const size = [25, 50, 100].includes(Number(pageSize)) ? Number(pageSize) : 50;
+  const p = Math.max(1, Number(page) || 1);
+  return { page: p, pageSize: size, startRow: (p - 1) * size, endRow: p * size };
+}
 
-      const activeSelect = activeColumn
-        ? `${activeColumn} AS "activityRaw"`
-        : `NULL AS "activityRaw"`;
+function literalValues(envName, fallback) {
+  return (process.env[envName] || fallback)
+    .split(",")
+    .map(x => x.trim().toUpperCase())
+    .filter(x => /^[A-Z0-9_-]+$/.test(x));
+}
 
-      const sql = `
-        SELECT *
-        FROM (
-          SELECT
-            PR_PROD_CODE AS "careCode",
-            PR_PROD_DESC AS "description",
-            ${activeSelect},
-            PR_GENR_CODE AS "genericCode",
-            PR_FORM_CODE AS "formCode",
-            ST_FORMU AS "formulation",
-            PACKDESC AS "packDesc",
-            PR_UNIT_BASE AS "baseUnit",
-            TERM_ID AS "existingTermId"
-          FROM QUEST.PR_PRODUCT
-          WHERE :q IS NOT NULL
-            AND (
-              UPPER(PR_PROD_CODE) LIKE '%' || UPPER(:q) || '%'
-              OR UPPER(PR_PROD_DESC) LIKE '%' || UPPER(:q) || '%'
-            )
-          ORDER BY PR_PROD_DESC
-        )
-        WHERE ROWNUM <= :lim`;
+function activityPredicate(column, activity, prefix) {
+  if (activity === "ALL") return "";
+  if (!column) return activity === "UNKNOWN" ? "" : " AND 1 = 0";
+  const active = literalValues(`${prefix}_ACTIVE_VALUES`, "Y,A,1").map(x => `'${x}'`).join(",");
+  const inactive = literalValues(`${prefix}_INACTIVE_VALUES`, "N,I,0").map(x => `'${x}'`).join(",");
+  if (activity === "ACTIVE") return ` AND UPPER(NVL(TO_CHAR(${column}), '')) IN (${active || "''"})`;
+  if (activity === "INACTIVE") return ` AND UPPER(NVL(TO_CHAR(${column}), '')) IN (${inactive || "''"})`;
+  if (activity === "UNKNOWN") {
+    return ` AND UPPER(NVL(TO_CHAR(${column}), '')) NOT IN (${[active, inactive].filter(Boolean).join(",") || "''"})`;
+  }
+  return "";
+}
 
-      const result = await connection.execute(
-        sql,
-        { q: q || null, lim: limit },
-        { outFormat: oracledb.OUT_FORMAT_OBJECT }
-      );
+async function pharmacyRecords(connection, { q, activity, category, page, pageSize }) {
+  const pg = safePage(page, pageSize);
+  const activeColumn = process.env.PHARMACY_ACTIVE_COLUMN?.trim();
+  if (activeColumn && !/^[A-Z0-9_]+$/i.test(activeColumn)) {
+    const e = new Error("Invalid PHARMACY_ACTIVE_COLUMN.");
+    e.status = 500;
+    throw e;
+  }
 
-      return result.rows.map(x => ({
-        careCode: x.careCode,
-        description: x.description,
-        activityStatus: normalizedStatus(x.activityRaw),
-        attributes: {
-          genericCode: x.genericCode,
-          formCode: x.formCode,
-          formulation: x.formulation,
-          packDesc: x.packDesc,
-          baseUnit: x.baseUnit,
-          existingTermId: x.existingTermId,
-        },
-      }));
-    }
+  const activeSelect = activeColumn ? `p.${activeColumn} AS "activityRaw"` : `NULL AS "activityRaw"`;
+  const activitySql = activityPredicate(activeColumn ? `p.${activeColumn}` : null, activity, "PHARMACY");
+  const whereSql = `
+    WHERE (:q IS NULL
+           OR UPPER(p.PR_PROD_CODE) LIKE '%' || UPPER(:q) || '%'
+           OR UPPER(p.PR_PROD_DESC) LIKE '%' || UPPER(:q) || '%'
+           OR UPPER(NVL(s.SUB_CAT_DESC, '')) LIKE '%' || UPPER(:q) || '%')
+      AND (:category IS NULL OR p.ST_SUB_CATG = :category)
+      ${activitySql}
+  `;
 
-    const file =
-      department === "LABORATORY"
-        ? process.env.LAB_SQL_FILE
-        : process.env.RADIOLOGY_SQL_FILE;
-    const sql = file && customSql(file);
+  const count = await connection.execute(
+    `SELECT COUNT(*) AS "total"
+       FROM QUEST.PR_PRODUCT p
+       LEFT JOIN (
+         SELECT SUB_CAT_CODE, PR_CATG_CODE, MAX(SUB_CAT_DESC) AS SUB_CAT_DESC
+         FROM QUEST.PR_SUB_CATEGORY
+         GROUP BY SUB_CAT_CODE, PR_CATG_CODE
+       ) s
+         ON s.SUB_CAT_CODE = p.ST_SUB_CATG
+        AND s.PR_CATG_CODE = p.ST_CATG
+       ${whereSql}`,
+    { q: q || null, category: category || null },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
 
-    if (!sql) {
-      return {
-        configRequired: true,
-        message:
-          `${department} Oracle source SQL is not configured yet. ` +
-          "Use the supplied SQL template after confirming the Care2000 master table.",
-        records: [],
-      };
-    }
+  const result = await connection.execute(
+    `SELECT *
+       FROM (
+         SELECT src.*, ROWNUM AS "rn"
+         FROM (
+           SELECT
+             p.PR_PROD_CODE AS "careCode",
+             p.PR_PROD_DESC AS "description",
+             ${activeSelect},
+             p.PR_GENR_CODE AS "genericCode",
+             p.PR_FORM_CODE AS "formCode",
+             p.ST_FORMU AS "formulation",
+             p.PACKDESC AS "packDesc",
+             p.PR_UNIT_BASE AS "baseUnit",
+             p.TERM_ID AS "existingTermId",
+             p.ST_CATG AS "categoryGroup",
+             p.ST_SUB_CATG AS "categoryCode",
+             s.SUB_CAT_DESC AS "categoryName"
+           FROM QUEST.PR_PRODUCT p
+           LEFT JOIN (
+             SELECT SUB_CAT_CODE, PR_CATG_CODE, MAX(SUB_CAT_DESC) AS SUB_CAT_DESC
+             FROM QUEST.PR_SUB_CATEGORY
+             GROUP BY SUB_CAT_CODE, PR_CATG_CODE
+           ) s
+             ON s.SUB_CAT_CODE = p.ST_SUB_CATG
+            AND s.PR_CATG_CODE = p.ST_CATG
+           ${whereSql}
+           ORDER BY p.PR_PROD_DESC, p.PR_PROD_CODE
+         ) src
+         WHERE ROWNUM <= :end_row
+       )
+       WHERE "rn" > :start_row`,
+    { q: q || null, category: category || null, end_row: pg.endRow, start_row: pg.startRow },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
 
-    const result = await connection.execute(
-      sql,
-      { q: q || null, lim: limit },
-      { outFormat: oracledb.OUT_FORMAT_OBJECT }
-    );
-
-    return result.rows.map(x => ({
+  return {
+    records: result.rows.map(x => ({
       careCode: x.careCode,
       description: x.description,
-      activityStatus: normalizedStatus(x.activityRaw),
-      attributes: x.attributesJson ? JSON.parse(x.attributesJson) : {},
-    }));
+      activityStatus: normalizedStatus(x.activityRaw, "PHARMACY"),
+      attributes: {
+        genericCode: x.genericCode,
+        formCode: x.formCode,
+        formulation: x.formulation,
+        packDesc: x.packDesc,
+        baseUnit: x.baseUnit,
+        existingTermId: x.existingTermId,
+        categoryGroup: x.categoryGroup,
+        categoryCode: x.categoryCode,
+        categoryName: x.categoryName,
+      },
+    })),
+    total: Number(count.rows?.[0]?.total || 0),
+    ...pg,
+  };
+}
+
+async function laboratoryRecords(connection, { q, activity, category, page, pageSize }) {
+  const pg = safePage(page, pageSize);
+  const activitySql = activityPredicate("oi.OI_PROC_ACTIVE", activity, "LABORATORY");
+  const whereSql = `
+    WHERE oi.OI_PROC_DEPT = 'LAB'
+      AND (:q IS NULL
+           OR TO_CHAR(oi.OI_PROC_SEQ_NO) LIKE '%' || :q || '%'
+           OR UPPER(oi.OI_PROC_SEQ_DES) LIKE '%' || UPPER(:q) || '%'
+           OR UPPER(NVL(oi.OI_PROC_GRP_DES, '')) LIKE '%' || UPPER(:q) || '%')
+      AND (:category IS NULL OR oi.OI_PROC_GRP_CD = :category)
+      ${activitySql}
+  `;
+
+  const count = await connection.execute(
+    `SELECT COUNT(*) AS "total"
+       FROM (
+         SELECT oi.OI_PROC_SEQ_NO
+         FROM CARE.ORG_INS_PROCEDURE oi
+         ${whereSql}
+         GROUP BY oi.OI_PROC_SEQ_NO
+       )`,
+    { q: q || null, category: category || null },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+
+  const result = await connection.execute(
+    `SELECT *
+       FROM (
+         SELECT src.*, ROWNUM AS "rn"
+         FROM (
+           SELECT
+             oi.OI_PROC_SEQ_NO AS "careCode",
+             MAX(oi.OI_PROC_SEQ_DES) AS "description",
+             MAX(oi.OI_PROC_ACTIVE) AS "activityRaw",
+             MAX(oi.OI_PROC_DEPT) AS "procedureDepartment",
+             MAX(oi.OI_PROC_GRP_CD) AS "categoryCode",
+             MAX(oi.OI_PROC_GRP_DES) AS "categoryName",
+             COUNT(*) AS "organizationRows",
+             COUNT(DISTINCT oi.OI_PROC_GRP_CD) AS "groupVariants",
+             COUNT(DISTINCT oi.OI_PROC_SEQ_DES) AS "descriptionVariants"
+           FROM CARE.ORG_INS_PROCEDURE oi
+           ${whereSql}
+           GROUP BY oi.OI_PROC_SEQ_NO
+           ORDER BY MAX(oi.OI_PROC_SEQ_DES), oi.OI_PROC_SEQ_NO
+         ) src
+         WHERE ROWNUM <= :end_row
+       )
+       WHERE "rn" > :start_row`,
+    { q: q || null, category: category || null, end_row: pg.endRow, start_row: pg.startRow },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+
+  return {
+    records: result.rows.map(x => ({
+      careCode: String(x.careCode),
+      description: x.description,
+      activityStatus: normalizedStatus(x.activityRaw, "LABORATORY"),
+      attributes: {
+        procedureDepartment: x.procedureDepartment,
+        categoryCode: x.categoryCode,
+        categoryName: x.categoryName,
+        organizationRows: Number(x.organizationRows || 0),
+        groupVariants: Number(x.groupVariants || 0),
+        descriptionVariants: Number(x.descriptionVariants || 0),
+      },
+    })),
+    total: Number(count.rows?.[0]?.total || 0),
+    ...pg,
+  };
+}
+
+async function customDepartmentRecords(connection, { department, q, activity, page, pageSize }) {
+  const file = department === "RADIOLOGY" ? process.env.RADIOLOGY_SQL_FILE : null;
+  const sql = file && customSql(file);
+  const pg = safePage(page, pageSize);
+
+  if (!sql) {
+    return {
+      configRequired: true,
+      message:
+        `${department} Oracle source SQL is not configured yet. ` +
+        "Confirm the Care2000 department/master source before enabling it.",
+      records: [],
+      total: 0,
+      ...pg,
+    };
+  }
+
+  const result = await connection.execute(
+    sql,
+    { q: q || null, lim: Math.min(500, pg.endRow) },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+  let rows = result.rows.map(x => ({
+    careCode: x.careCode,
+    description: x.description,
+    activityStatus: normalizedStatus(x.activityRaw, department),
+    attributes: x.attributesJson ? JSON.parse(x.attributesJson) : {},
+  }));
+  if (activity !== "ALL") rows = rows.filter(x => x.activityStatus === activity);
+  const total = rows.length;
+  rows = rows.slice(pg.startRow, pg.endRow);
+  return { records: rows, total, ...pg };
+}
+
+async function queryOracle(params) {
+  return withReadConnection(async connection => {
+    if (params.department === "PHARMACY") return pharmacyRecords(connection, params);
+    if (params.department === "LABORATORY") return laboratoryRecords(connection, params);
+    return customDepartmentRecords(connection, params);
   });
 }
 
-export async function getSourceRecords({ department, q, activity, limit }) {
+export async function getSourceCategories({ department }) {
   const mode = (process.env.SOURCE_MODE || "oracle").toLowerCase();
-  let payload;
+  if (mode !== "oracle") {
+    const values = new Map();
+    for (const row of demo[department] || []) {
+      const code = row.attributes?.categoryCode;
+      const label = row.attributes?.categoryName;
+      if (code) values.set(String(code), String(label || code));
+    }
+    return { categories: [...values].map(([code, label]) => ({ code, label })).sort((a, b) => a.label.localeCompare(b.label)) };
+  }
+
+  return withReadConnection(async connection => {
+    if (department === "PHARMACY") {
+      const r = await connection.execute(
+        `SELECT
+            s.SUB_CAT_CODE AS "code",
+            MAX(s.SUB_CAT_DESC) AS "label",
+            COUNT(DISTINCT p.PR_PROD_CODE) AS "count"
+         FROM QUEST.PR_SUB_CATEGORY s
+         JOIN QUEST.PR_PRODUCT p
+           ON p.ST_SUB_CATG = s.SUB_CAT_CODE
+          AND p.ST_CATG = s.PR_CATG_CODE
+        GROUP BY s.SUB_CAT_CODE
+        ORDER BY MAX(s.SUB_CAT_DESC), s.SUB_CAT_CODE`,
+        {},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      );
+      return { categories: r.rows.map(x => ({ code: x.code, label: x.label || x.code, count: Number(x.count || 0) })) };
+    }
+
+    if (department === "LABORATORY") {
+      const r = await connection.execute(
+        `SELECT
+            OI_PROC_GRP_CD AS "code",
+            MAX(NVL(OI_PROC_GRP_DES, OI_PROC_GRP_CD)) AS "label",
+            COUNT(DISTINCT OI_PROC_SEQ_NO) AS "count"
+         FROM CARE.ORG_INS_PROCEDURE
+        WHERE OI_PROC_DEPT = 'LAB'
+          AND OI_PROC_GRP_CD IS NOT NULL
+        GROUP BY OI_PROC_GRP_CD
+        ORDER BY MAX(NVL(OI_PROC_GRP_DES, OI_PROC_GRP_CD)), OI_PROC_GRP_CD`,
+        {},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      );
+      return { categories: r.rows.map(x => ({ code: x.code, label: x.label || x.code, count: Number(x.count || 0) })) };
+    }
+
+    return { categories: [] };
+  });
+}
+
+export async function getSourceRecords({
+  department,
+  q = "",
+  activity = "ALL",
+  category = "",
+  page = 1,
+  pageSize = 50,
+}) {
+  const mode = (process.env.SOURCE_MODE || "oracle").toLowerCase();
+  const pg = safePage(page, pageSize);
 
   if (mode === "oracle") {
-    const result = await queryOracle(department, q, limit);
-    payload = Array.isArray(result) ? { records: result } : result;
-  } else {
-    let rows = demo[department] || [];
-    if (q) {
-      rows = rows.filter(x =>
-        `${x.careCode} ${x.description}`.toUpperCase().includes(q.toUpperCase())
-      );
-    }
-    payload = { records: rows.slice(0, limit) };
+    const payload = await queryOracle({
+      department,
+      q: String(q || "").trim(),
+      activity: String(activity || "ALL").toUpperCase(),
+      category: String(category || "").trim(),
+      page: pg.page,
+      pageSize: pg.pageSize,
+    });
+    return {
+      ...payload,
+      totalPages: Math.max(1, Math.ceil(Number(payload.total || 0) / pg.pageSize)),
+    };
   }
 
-  if (activity !== "ALL") {
-    payload.records = payload.records.filter(x => x.activityStatus === activity);
-  }
-
-  return payload;
+  let rows = [...(demo[department] || [])];
+  if (q) rows = rows.filter(x => `${x.careCode} ${x.description} ${x.attributes?.categoryName || ""}`.toUpperCase().includes(String(q).toUpperCase()));
+  if (category) rows = rows.filter(x => String(x.attributes?.categoryCode || "") === String(category));
+  if (activity !== "ALL") rows = rows.filter(x => x.activityStatus === activity);
+  const total = rows.length;
+  rows = rows.slice(pg.startRow, pg.endRow);
+  return { records: rows, total, ...pg, totalPages: Math.max(1, Math.ceil(total / pg.pageSize)) };
 }
 
 export async function getSourceRecordByCode({ department, careCode }) {
-  const code = String(careCode || '').trim();
+  const code = String(careCode || "").trim();
   if (!code) {
-    const e = new Error('Care code is required.');
+    const e = new Error("Care code is required.");
     e.status = 400;
     throw e;
   }
 
-  // Re-read the source from the trusted Oracle/reporting layer rather than
-  // trusting a browser-supplied description or source snapshot.
   const payload = await getSourceRecords({
     department,
     q: code,
-    activity: 'ALL',
-    limit: 200,
+    activity: "ALL",
+    category: "",
+    page: 1,
+    pageSize: 100,
   });
 
   if (payload.configRequired) {
