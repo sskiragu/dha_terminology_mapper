@@ -99,6 +99,7 @@ export async function fetchSourceRecords(params: {
   q?: string;
   activity?: string;
   category?: string;
+  mappingState?: string;
   page?: number;
   pageSize?: number;
 }) {
