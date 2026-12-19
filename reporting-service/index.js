@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { initOraclePools, poolState } from "./oracle.js";
-import { getSourceRecords } from "./source-records.js";
+import { getSourceRecords, getSourceCategories } from "./source-records.js";
 import {
   searchTerminology,
   terminologySummary,
@@ -45,11 +45,23 @@ app.get("/records", auth, asyncRoute(async (req, res) => {
   const department = String(req.query.department || "").toUpperCase();
   const q = String(req.query.q || "");
   const activity = String(req.query.activity || "ALL").toUpperCase();
-  const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
+  const category = String(req.query.category || "");
+  const page = Math.max(1, Number(req.query.page || 1));
+  const pageSize = [25, 50, 100].includes(Number(req.query.pageSize))
+    ? Number(req.query.pageSize)
+    : 50;
   if (!["PHARMACY", "LABORATORY", "RADIOLOGY"].includes(department)) {
     return res.status(400).json({ error: "Invalid department" });
   }
-  res.json(await getSourceRecords({ department, q, activity, limit }));
+  res.json(await getSourceRecords({ department, q, activity, category, page, pageSize }));
+}));
+
+app.get("/record-categories", auth, asyncRoute(async (req, res) => {
+  const department = String(req.query.department || "").toUpperCase();
+  if (!["PHARMACY", "LABORATORY", "RADIOLOGY"].includes(department)) {
+    return res.status(400).json({ error: "Invalid department" });
+  }
+  res.json(await getSourceCategories({ department }));
 }));
 
 app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
