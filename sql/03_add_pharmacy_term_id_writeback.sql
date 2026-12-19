@@ -1,0 +1,53 @@
+SET SERVEROUTPUT ON;
+
+PROMPT === Pharmacy TERM_ID write-back preparation ===
+PROMPT Run as SYSTEM/SYS or another account allowed to alter QUEST.PR_PRODUCT and grant privileges.
+
+DECLARE
+  n NUMBER;
+BEGIN
+  SELECT COUNT(*)
+    INTO n
+    FROM ALL_TAB_COLUMNS
+   WHERE OWNER = 'QUEST'
+     AND TABLE_NAME = 'PR_PRODUCT'
+     AND COLUMN_NAME = 'TERM_ID';
+
+  IF n = 0 THEN
+    EXECUTE IMMEDIATE 'ALTER TABLE QUEST.PR_PRODUCT ADD TERM_ID NUMBER';
+    DBMS_OUTPUT.PUT_LINE('Added QUEST.PR_PRODUCT.TERM_ID');
+  ELSE
+    DBMS_OUTPUT.PUT_LINE('QUEST.PR_PRODUCT.TERM_ID already exists');
+  END IF;
+END;
+/
+
+-- Current deployment uses CARE as the Oracle application account.
+-- Restrict write-back to the single approved integration column.
+GRANT UPDATE (TERM_ID) ON QUEST.PR_PRODUCT TO CARE;
+
+PROMPT === Verification ===
+
+SELECT
+    OWNER,
+    TABLE_NAME,
+    COLUMN_NAME,
+    DATA_TYPE,
+    DATA_PRECISION,
+    DATA_SCALE
+FROM ALL_TAB_COLUMNS
+WHERE OWNER = 'QUEST'
+  AND TABLE_NAME = 'PR_PRODUCT'
+  AND COLUMN_NAME = 'TERM_ID';
+
+SELECT
+    OWNER,
+    TABLE_NAME,
+    GRANTEE,
+    PRIVILEGE,
+    COLUMN_NAME
+FROM ALL_COL_PRIVS
+WHERE OWNER = 'QUEST'
+  AND TABLE_NAME = 'PR_PRODUCT'
+  AND GRANTEE = 'CARE'
+  AND COLUMN_NAME = 'TERM_ID';
