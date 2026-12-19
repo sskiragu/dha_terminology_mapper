@@ -58,6 +58,14 @@ function terminologyFor(department: string) {
   return "SNOMED_CT";
 }
 
+function statusClass(status: string) {
+  if (status === "APPROVED" || status === "APPLIED") return "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200";
+  if (status === "SUBMITTED") return "bg-blue-50 text-blue-700 ring-1 ring-blue-200";
+  if (status === "RETURNED") return "bg-amber-50 text-amber-700 ring-1 ring-amber-200";
+  if (status === "FAILED" || status === "CANCELLED") return "bg-rose-50 text-rose-700 ring-1 ring-rose-200";
+  return "bg-slate-100 text-slate-700 ring-1 ring-slate-200";
+}
+
 export default function MappingWorkspace({ session }: { session: Session }) {
   const [department, setDepartment] = useState(session.department || "PHARMACY");
   const [q, setQ] = useState("");
@@ -194,14 +202,33 @@ export default function MappingWorkspace({ session }: { session: Session }) {
   }
 
   return (
-    <div className="grid lg:grid-cols-[1.15fr_.85fr] gap-4">
-      <section className="bg-white border rounded-xl overflow-hidden">
-        <div className="p-3 grid md:grid-cols-[180px_180px_1fr_auto] gap-2 border-b">
+    <div className="space-y-4">
+      <section className="hero-panel">
+        <div>
+          <div className="eyebrow">Terminology mapping</div>
+          <h1 className="page-title">Map Care2000 to approved standards</h1>
+          <p className="page-subtitle">
+            Select a Care2000 record, create a draft against the correct terminology concept,
+            then submit it for independent departmental approval.
+          </p>
+        </div>
+        <div className="hidden lg:flex items-center gap-2 text-xs font-bold text-slate-500">
+          <span className="status-pill bg-slate-100 text-slate-700 ring-1 ring-slate-200">1 · DRAFT</span>
+          <span>→</span>
+          <span className="status-pill bg-blue-50 text-blue-700 ring-1 ring-blue-200">2 · SUBMITTED</span>
+          <span>→</span>
+          <span className="status-pill bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">3 · APPROVED</span>
+        </div>
+      </section>
+
+      <div className="grid lg:grid-cols-[1.15fr_.85fr] gap-4">
+      <section className="card overflow-hidden">
+        <div className="p-4 grid md:grid-cols-[180px_180px_1fr_auto] gap-2 border-b border-slate-100 bg-slate-50/50">
           <select
             disabled={!!session.department && session.role !== "ADMIN"}
             value={department}
             onChange={e => setDepartment(e.target.value)}
-            className="border rounded-lg p-2"
+            className="input"
           >
             <option value="PHARMACY">Pharmacy</option>
             <option value="LABORATORY">Laboratory</option>
@@ -211,7 +238,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
           <select
             value={activity}
             onChange={e => setActivity(e.target.value)}
-            className="border rounded-lg p-2"
+            className="input"
           >
             <option value="ALL">All status</option>
             <option value="ACTIVE">Active</option>
@@ -222,10 +249,10 @@ export default function MappingWorkspace({ session }: { session: Session }) {
           <input
             value={q}
             onChange={e => setQ(e.target.value)}
-            className="border rounded-lg p-2"
+            className="input"
             placeholder="Search Care code or description"
           />
-          <button onClick={load} className="border rounded-lg px-3">
+          <button onClick={load} className="btn-secondary">
             Refresh
           </button>
         </div>
@@ -270,7 +297,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         </div>
       </section>
 
-      <aside className="bg-white border rounded-xl p-4 min-w-0">
+      <aside className="card p-5 min-w-0">
         {!selected ? (
           <p className="text-slate-500">Select a Care2000 record.</p>
         ) : (
@@ -292,19 +319,19 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                 <p className="text-sm text-slate-500">No mappings yet.</p>
               ) : (
                 selectedMappings.map(m => (
-                  <div key={m.id} className="border rounded-lg p-3 text-sm">
+                  <div key={m.id} className="border border-slate-200 rounded-xl p-3 text-sm bg-slate-50/40">
                     <div className="font-medium">
                       TERM_ID {m.termId} · {m.standardSystem} · {m.standardCode}
                     </div>
                     <div>{m.standardDisplay}</div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      {m.status}
-                      {m.mappedBy?.displayName ? ` · ${m.mappedBy.displayName}` : ""}
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      <span className={`status-pill ${statusClass(m.status)}`}>{m.status}</span>
+                      {m.mappedBy?.displayName && <span className="text-xs text-slate-500">by {m.mappedBy.displayName}</span>}
                     </div>
                     {(m.status === "DRAFT" || m.status === "RETURNED") && canMap && (
                       <button
                         onClick={() => submit(m.id)}
-                        className="mt-2 border rounded px-2 py-1"
+                        className="btn-primary mt-3"
                       >
                         Submit for approval
                       </button>
@@ -323,7 +350,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                   <button
                     type="button"
                     onClick={suggest}
-                    className="border rounded px-2 py-1 text-xs"
+                    className="btn-secondary"
                   >
                     Suggest matches
                   </button>
@@ -336,13 +363,13 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                 <input
                   value={termQ}
                   onChange={e => setTermQ(e.target.value)}
-                  className="border rounded-lg p-2 w-full mt-2"
+                  className="input mt-2"
                   placeholder="Type code or description (minimum 2 characters)"
                 />
 
                 <div className="space-y-2 mt-3 max-h-80 overflow-auto">
                   {terms.map(t => (
-                    <div key={t.termId} className="border rounded-lg p-3 text-sm">
+                    <div key={t.termId} className="border border-slate-200 rounded-xl p-3 text-sm hover:border-blue-200 hover:bg-blue-50/30 transition">
                       <div className="text-xs text-slate-500">
                         TERM_ID {t.termId} · {t.system} · {t.code}
                         {t.conceptType ? ` · ${t.conceptType}` : ""}
@@ -351,9 +378,9 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                       <button
                         onClick={() => map(t)}
                         disabled={busyTermId !== null}
-                        className="mt-2 border rounded px-2 py-1 disabled:opacity-50"
+                        className="btn-secondary mt-3 disabled:opacity-50"
                       >
-                        {busyTermId === t.termId ? "Mapping…" : "Map this"}
+                        {busyTermId === t.termId ? "Creating draft…" : "Create draft"}
                       </button>
                     </div>
                   ))}
@@ -363,6 +390,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
           </>
         )}
       </aside>
+      </div>
     </div>
   );
 }
