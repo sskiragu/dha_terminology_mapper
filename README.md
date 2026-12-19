@@ -96,7 +96,7 @@ Workflow:
 
 A reviewer cannot approve their own mapping.
 
-Before write-back, an authorized reviewer can also move an `APPROVED` mapping back to `RETURNED` with a mandatory correction reason. The mapper sees that reason on the Mapping screen, corrects the mapping and resubmits it. The revocation event is written to the PostgreSQL application audit log.
+Before write-back, an authorized reviewer can also move an `APPROVED` mapping back to `RETURNED` with a mandatory correction reason. The mapper sees that reason on the Mapping screen. A returned mapping cannot be resubmitted unchanged: the mapper must choose a replacement TERM_ID (or deliberately re-select the reviewed concept), which changes the same workflow row back to `DRAFT`. It can then be submitted again. The revocation and correction events are written to the PostgreSQL application audit log.
 
 Approved mappings are stored in Oracle and can be:
 - applied through the permission-gated **Apply approved** queue;
