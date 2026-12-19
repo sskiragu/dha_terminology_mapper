@@ -97,9 +97,32 @@ Workflow:
 A reviewer cannot approve their own mapping.
 
 Approved mappings are stored in Oracle and can be:
+- applied through the permission-gated **Apply approved** queue;
 - exported from the dashboard as CSV;
-- consumed through `/api/v1/mappings` with an API key;
-- used by Sennight to populate the corresponding Care product/service `TERM_ID` field.
+- consumed through `/api/v1/mappings` with an API key.
+
+### Pharmacy Care2000 write-back
+
+Sennight confirmed the Care2000 integration column name is `TERM_ID`.
+
+Current automated write-back scope:
+- Department: Pharmacy
+- Target: `QUEST.PR_PRODUCT`
+- Key: `PR_PROD_CODE`
+- Column: `TERM_ID`
+
+Run `sql/03_add_pharmacy_term_id_writeback.sql` as SYSTEM/SYS (or an authorized DBA account) before enabling write-back.
+
+Write-back rules:
+1. Mapping must already be `APPROVED`.
+2. User must have `mapping.apply`.
+3. If `PR_PRODUCT.TERM_ID` is null, the approved TERM_ID is written.
+4. If the same TERM_ID is already present, the operation is idempotent.
+5. If a different TERM_ID is already present, the application stops and requires manual resolution.
+6. Exactly one `PR_PRODUCT` row must be affected.
+7. The Care update and workflow transition to `APPLIED` commit in the same Oracle transaction.
+
+The approved CSV/API continue to include both `APPROVED` and `APPLIED` rows for audit/integration use.
 
 ## Oracle setup
 
@@ -135,6 +158,8 @@ Recommended split:
 1. `CARE_SOURCE_READ` — read Care2000 source tables only.
 2. `CARE_DHA_READ` — search terminology + mapping workflow.
 3. `CARE_DHA_IMPORT` — terminology/import-history write privileges only.
+
+The current UAT deployment uses `CARE` as the Oracle application account. For Pharmacy write-back, grant only column-level `UPDATE (TERM_ID)` on `QUEST.PR_PRODUCT`.
 
 Do not use `SYS`, `SYSTEM`, `CARE`, or `QUEST` credentials in application `.env` files.
 
