@@ -92,9 +92,11 @@ Terminology: `SNOMED_CT` when an approved/licensed source is available.
 
 Workflow:
 
-`Care record → select active TERM_ID → Draft → Submit → different authorized Head approves/returns`
+`Care record → select active TERM_ID → Draft → Submit → different authorized Head approves/returns → Apply to Care → APPLIED`
 
 A reviewer cannot approve their own mapping.
+
+Before write-back, an authorized reviewer can also move an `APPROVED` mapping back to `RETURNED` with a mandatory correction reason. The mapper sees that reason on the Mapping screen, corrects the mapping and resubmits it. The revocation event is written to the PostgreSQL application audit log.
 
 Approved mappings are stored in Oracle and can be:
 - applied through the permission-gated **Apply approved** queue;
@@ -116,11 +118,12 @@ Run `sql/03_add_pharmacy_term_id_writeback.sql` as SYSTEM/SYS (or an authorized 
 Write-back rules:
 1. Mapping must already be `APPROVED`.
 2. User must have `mapping.apply`.
-3. If `PR_PRODUCT.TERM_ID` is null, the approved TERM_ID is written.
-4. If the same TERM_ID is already present, the operation is idempotent.
-5. If a different TERM_ID is already present, the application stops and requires manual resolution.
-6. Exactly one `PR_PRODUCT` row must be affected.
-7. The Care update and workflow transition to `APPLIED` commit in the same Oracle transaction.
+3. A user with `mapping.review` can return an approved-but-not-applied mapping for correction with a mandatory reason.
+4. If `PR_PRODUCT.TERM_ID` is null, the approved TERM_ID is written.
+5. If the same TERM_ID is already present, the operation is idempotent.
+6. If a different TERM_ID is already present, the application stops and requires manual resolution.
+7. Exactly one `PR_PRODUCT` row must be affected.
+8. The Care update and workflow transition to `APPLIED` commit in the same Oracle transaction.
 
 The approved CSV/API continue to include both `APPROVED` and `APPLIED` rows for audit/integration use.
 
