@@ -19,6 +19,12 @@ type Source = {
   attributes: Record<string, unknown>;
 };
 
+type Category = {
+  code: string;
+  label: string;
+  count?: number;
+};
+
 type Term = {
   termId: number;
   system: string;
@@ -71,6 +77,13 @@ export default function MappingWorkspace({ session }: { session: Session }) {
   const [department, setDepartment] = useState(session.department || "PHARMACY");
   const [q, setQ] = useState("");
   const [activity, setActivity] = useState("ALL");
+  const [category, setCategory] = useState("");
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<Source[]>([]);
   const [selected, setSelected] = useState<Source | null>(null);
   const [terms, setTerms] = useState<Term[]>([]);
@@ -87,16 +100,43 @@ export default function MappingWorkspace({ session }: { session: Session }) {
     session.permissions.includes("*");
 
   async function load() {
-    const p = new URLSearchParams({ department, q, activity });
-    const r = await fetch(`/api/source/records?${p}`, { cache: "no-store" });
-    const j = await r.json();
+    setLoading(true);
+    try {
+      const p = new URLSearchParams({
+        department,
+        q,
+        activity,
+        category,
+        page: String(page),
+        pageSize: String(pageSize),
+      });
+      const r = await fetch(`/api/source/records?${p}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) {
+        setMessage(j.error || "Source error");
+        setRows([]);
+        setTotal(0);
+        setTotalPages(1);
+        return;
+      }
+      setRows(j.records || []);
+      setTotal(Number(j.total || 0));
+      setTotalPages(Math.max(1, Number(j.totalPages || 1)));
+      setMessage(j.configRequired ? j.message || "Source query requires configuration" : "");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadCategories() {
+    const p = new URLSearchParams({ department });
+    const r = await fetch(`/api/source/categories?${p}`, { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) {
-      setMessage(j.error || "Source error");
-      setRows([]);
+      setCategories([]);
       return;
     }
-    setRows(j.records || []);
-    setMessage(j.configRequired ? j.message || "Source query requires configuration" : "");
+    setCategories(j.categories || []);
   }
 
   async function loadMappings() {
@@ -111,17 +151,20 @@ export default function MappingWorkspace({ session }: { session: Session }) {
   }
 
   useEffect(() => {
-    load();
-    loadMappings();
+    setCategory("");
+    setPage(1);
     setSelected(null);
     setTermQ("");
     setTerms([]);
-  }, [department, activity]);
+    setCorrectingId(null);
+    loadCategories();
+    loadMappings();
+  }, [department]);
 
   useEffect(() => {
-    const t = setTimeout(load, 250);
+    const t = setTimeout(load, q.trim() ? 300 : 0);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [department, activity, category, page, pageSize, q]);
 
   async function search() {
     if (termQ.trim().length < 2) {
@@ -154,6 +197,17 @@ export default function MappingWorkspace({ session }: { session: Session }) {
     [selected, mappings]
   );
   const hasReturnedMapping = selectedMappings.some(m => m.status === "RETURNED");
+
+  const mappingStatusByCode = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const m of mappings) {
+      if (!out.has(m.careCode)) out.set(m.careCode, m.status);
+    }
+    return out;
+  }, [mappings]);
+
+  const firstRow = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const lastRow = Math.min(page * pageSize, total);
 
   async function map(term: Term) {
     if (!selected) return;
@@ -238,38 +292,94 @@ export default function MappingWorkspace({ session }: { session: Session }) {
 
       <div className="grid lg:grid-cols-[1.15fr_.85fr] gap-4">
       <section className="card overflow-hidden">
-        <div className="p-4 grid md:grid-cols-[180px_180px_1fr_auto] gap-2 border-b border-slate-100 bg-slate-50/50">
-          <select
-            disabled={!!session.department && session.role !== "ADMIN"}
-            value={department}
-            onChange={e => setDepartment(e.target.value)}
-            className="input"
-          >
-            <option value="PHARMACY">Pharmacy</option>
-            <option value="LABORATORY">Laboratory</option>
-            <option value="RADIOLOGY">Radiology</option>
-          </select>
+        <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-3">
+          <div className="grid md:grid-cols-2 xl:grid-cols-[180px_minmax(220px,1fr)_170px_130px] gap-2">
+            <select
+              disabled={!!session.department && session.role !== "ADMIN"}
+              value={department}
+              onChange={e => setDepartment(e.target.value)}
+              className="input"
+            >
+              <option value="PHARMACY">Pharmacy products</option>
+              <option value="LABORATORY">Laboratory services</option>
+              <option value="RADIOLOGY">Radiology</option>
+            </select>
 
-          <select
-            value={activity}
-            onChange={e => setActivity(e.target.value)}
-            className="input"
-          >
-            <option value="ALL">All status</option>
-            <option value="ACTIVE">Active</option>
-            <option value="INACTIVE">Inactive</option>
-            <option value="UNKNOWN">Unknown</option>
-          </select>
+            <select
+              value={category}
+              onChange={e => {
+                setCategory(e.target.value);
+                setPage(1);
+                setSelected(null);
+              }}
+              className="input"
+            >
+              <option value="">All categories ({total || "all"})</option>
+              {categories.map(x => (
+                <option key={x.code} value={x.code}>
+                  {x.label}{x.count !== undefined ? ` (${x.count})` : ""}
+                </option>
+              ))}
+            </select>
 
-          <input
-            value={q}
-            onChange={e => setQ(e.target.value)}
-            className="input"
-            placeholder="Search Care code or description"
-          />
-          <button onClick={load} className="btn-secondary">
-            Refresh
-          </button>
+            <select
+              value={activity}
+              onChange={e => {
+                setActivity(e.target.value);
+                setPage(1);
+                setSelected(null);
+              }}
+              className="input"
+            >
+              <option value="ALL">All source status</option>
+              <option value="ACTIVE">Active</option>
+              <option value="INACTIVE">Inactive</option>
+              <option value="UNKNOWN">Unknown</option>
+            </select>
+
+            <select
+              value={pageSize}
+              onChange={e => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+                setSelected(null);
+              }}
+              className="input"
+              aria-label="Rows per page"
+            >
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+            </select>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              value={q}
+              onChange={e => {
+                setQ(e.target.value);
+                setPage(1);
+                setSelected(null);
+              }}
+              className="input"
+              placeholder={department === "PHARMACY"
+                ? "Quick search: product code, description or category"
+                : department === "LABORATORY"
+                  ? "Quick search: service code, description or procedure group"
+                  : "Quick search: Care code or description"}
+            />
+            <button onClick={load} className="btn-secondary min-w-[92px]" disabled={loading}>
+              {loading ? "Loading…" : "Refresh"}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing <b className="text-slate-700">{firstRow}-{lastRow}</b> of <b className="text-slate-700">{total}</b>
+              {category && <> · Category: <b className="text-slate-700">{categories.find(x => x.code === category)?.label || category}</b></>}
+            </span>
+            <span>Search updates automatically as you type.</span>
+          </div>
         </div>
 
         {message && (
@@ -279,13 +389,15 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         )}
 
         <div className="overflow-auto max-h-[650px]">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm min-w-[980px]">
             <thead className="sticky top-0 bg-slate-100">
               <tr>
                 <th className="text-left p-3">Care code</th>
                 <th className="text-left p-3">Description</th>
+                <th className="text-left p-3">Category</th>
                 <th className="text-left p-3">Care TERM_ID</th>
-                <th className="text-left p-3">Status</th>
+                <th className="text-left p-3">Mapping</th>
+                <th className="text-left p-3">Source</th>
               </tr>
             </thead>
             <tbody>
@@ -306,6 +418,11 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                   </td>
                   <td className="p-3">{r.description}</td>
                   <td className="p-3">
+                    <div className="text-xs font-medium text-slate-700">
+                      {String(r.attributes?.categoryName || r.attributes?.categoryCode || "—")}
+                    </div>
+                  </td>
+                  <td className="p-3">
                     {r.attributes?.existingTermId ? (
                       <span className="status-pill bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">
                         {String(r.attributes.existingTermId)}
@@ -314,11 +431,48 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                       <span className="text-slate-400">—</span>
                     )}
                   </td>
+                  <td className="p-3">
+                    {mappingStatusByCode.get(r.careCode) ? (
+                      <span className={`status-pill ${statusClass(mappingStatusByCode.get(r.careCode)!)}`}>
+                        {mappingStatusByCode.get(r.careCode)}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">UNMAPPED</span>
+                    )}
+                  </td>
                   <td className="p-3">{r.activityStatus}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="p-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white">
+          <div className="text-xs text-slate-500">
+            Page <b className="text-slate-700">{page}</b> of <b className="text-slate-700">{totalPages}</b>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              className="btn-secondary"
+              disabled={page <= 1 || loading}
+              onClick={() => {
+                setPage(p => Math.max(1, p - 1));
+                setSelected(null);
+              }}
+            >
+              Previous
+            </button>
+            <button
+              className="btn-secondary"
+              disabled={page >= totalPages || loading}
+              onClick={() => {
+                setPage(p => Math.min(totalPages, p + 1));
+                setSelected(null);
+              }}
+            >
+              Next
+            </button>
+          </div>
         </div>
       </section>
 
@@ -355,7 +509,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
 
             <div className="mt-3 p-3 bg-slate-50 rounded-lg text-xs break-words">
               {Object.entries(selected.attributes || {})
-                .filter(([k]) => k !== "existingTermId")
+                .filter(([k]) => !["existingTermId", "categoryName"].includes(k))
                 .map(([k, v]) => `${k}: ${String(v ?? "")}`)
                 .join(" · ") || "No extra source attributes"}
             </div>
