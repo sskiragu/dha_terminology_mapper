@@ -43,6 +43,7 @@ type Mapping = {
   mappedBy?: { displayName: string } | null;
   submittedBy?: { displayName: string } | null;
   approvedBy?: { displayName: string } | null;
+  reviewComment?: string | null;
 };
 
 function toDept(v: string) {
@@ -362,6 +363,11 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                       <span className={`status-pill ${statusClass(m.status)}`}>{m.status}</span>
                       {m.mappedBy?.displayName && <span className="text-xs text-slate-500">by {m.mappedBy.displayName}</span>}
                     </div>
+                    {m.status === "RETURNED" && m.reviewComment && (
+                      <div className="mt-2 p-2 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-900">
+                        <b>Correction required:</b> {m.reviewComment}
+                      </div>
+                    )}
                     {(m.status === "DRAFT" || m.status === "RETURNED") && canMap && (
                       <button
                         onClick={() => submit(m.id)}
