@@ -83,6 +83,16 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "The ADMIN role cannot be renamed" }, { status: 400 });
   }
 
+  if (current.name === "ADMIN" && data.permissionIds) {
+    const adminPermission = await prisma.permission.findUnique({ where: { key: "admin.manage" } });
+    if (!adminPermission || !data.permissionIds.includes(adminPermission.id)) {
+      return NextResponse.json(
+        { error: "The ADMIN role must retain admin.manage to prevent administrative lockout" },
+        { status: 400 }
+      );
+    }
+  }
+
   const role = await prisma.role.update({
     where: { id: data.id },
     data: {
