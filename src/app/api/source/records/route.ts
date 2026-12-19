@@ -25,6 +25,7 @@ export async function GET(req: NextRequest) {
         q: s.get("q") || "",
         activity: s.get("activity") || "ALL",
         category: s.get("category") || "",
+        mappingState: s.get("mappingState") || "",
         page: Math.max(1, Number(s.get("page") || 1)),
         pageSize: [25, 50, 100].includes(Number(s.get("pageSize")))
           ? Number(s.get("pageSize"))
