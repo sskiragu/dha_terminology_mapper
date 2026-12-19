@@ -97,12 +97,12 @@ async function queryOracle(department, q, limit) {
             PR_FORM_CODE AS "formCode",
             ST_FORMU AS "formulation",
             PACKDESC AS "packDesc",
-            PR_UNIT_BASE AS "baseUnit"
+            PR_UNIT_BASE AS "baseUnit",
+            TERM_ID AS "existingTermId"
           FROM QUEST.PR_PRODUCT
-          WHERE ISDRUG = 'Y'
+          WHERE :q IS NOT NULL
             AND (
-              :q IS NULL
-              OR UPPER(PR_PROD_CODE) LIKE '%' || UPPER(:q) || '%'
+              UPPER(PR_PROD_CODE) LIKE '%' || UPPER(:q) || '%'
               OR UPPER(PR_PROD_DESC) LIKE '%' || UPPER(:q) || '%'
             )
           ORDER BY PR_PROD_DESC
@@ -125,6 +125,7 @@ async function queryOracle(department, q, limit) {
           formulation: x.formulation,
           packDesc: x.packDesc,
           baseUnit: x.baseUnit,
+          existingTermId: x.existingTermId,
         },
       }));
     }
