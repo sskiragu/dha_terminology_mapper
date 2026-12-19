@@ -23,6 +23,7 @@ export default function AppShell({
   const nav = [
     { href: "/dashboard", label: "Mapping", show: has("mapping.view") },
     { href: "/approvals", label: "Approvals", show: has("mapping.review") },
+    { href: "/apply", label: "Apply approved", show: has("mapping.apply") },
     { href: "/admin/terminology", label: "Terminology", show: has("terminology.import") },
     { href: "/admin/access", label: "Administration", show: has("admin.manage") },
   ];
