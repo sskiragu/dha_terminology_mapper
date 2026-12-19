@@ -8,7 +8,9 @@ export const dynamic = "force-dynamic";
 
 export default async function Page() {
   const u = await requireSession();
-  if (!hasPermission(u, "mapping.apply")) redirect("/dashboard");
+  const canApply = hasPermission(u, "mapping.apply");
+  const canReview = hasPermission(u, "mapping.review");
+  if (!canApply && !canReview) redirect("/dashboard");
 
   return (
     <AppShell
@@ -19,7 +21,7 @@ export default async function Page() {
         permissions: u.permissions,
       }}
     >
-      <ApplyApprovedTable />
+      <ApplyApprovedTable canApply={canApply} canReview={canReview} />
     </AppShell>
   );
 }
