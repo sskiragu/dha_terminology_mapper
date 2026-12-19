@@ -209,3 +209,17 @@ export async function applyOracleMapping(
     body: JSON.stringify({ actor }),
   });
 }
+
+
+export async function revokeOracleApproval(
+  id: string,
+  payload: {
+    reason: string;
+    actor: { username: string; displayName: string };
+  }
+) {
+  return internalFetch<OracleMapping>(`/mappings/${encodeURIComponent(id)}/revoke-approval`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
