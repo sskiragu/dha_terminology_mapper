@@ -219,3 +219,33 @@ Approved responses include:
 - approval/update timestamps
 
 `termId` is the primary stable integration identifier.
+
+
+## Care2000 worklist browsing
+
+The Mapping screen uses server-side Oracle pagination so departmental users can browse the complete Care master without loading the full dataset into the browser.
+
+Current source worklists:
+
+- **Pharmacy products** — `QUEST.PR_PRODUCT`
+  - logical key: `PR_PROD_CODE`
+  - category: `PR_PRODUCT.ST_SUB_CATG -> PR_SUB_CATEGORY.SUB_CAT_CODE`
+  - category dimension also matches `ST_CATG -> PR_CATG_CODE`
+  - searchable by product code, description and subcategory description
+  - displays existing `PR_PRODUCT.TERM_ID`
+- **Laboratory services** — `CARE.ORG_INS_PROCEDURE`
+  - logical service key: `OI_PROC_SEQ_NO`
+  - source filter: `OI_PROC_DEPT='LAB'`
+  - category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
+  - repeated organization rows (`OI_CD`) are collapsed into one logical service in the worklist
+  - searchable by procedure sequence, description and procedure group
+
+Worklist controls:
+- category filter;
+- source active/inactive status;
+- mapping-state queue: Unmapped, Draft, Submitted, Approved, Returned, Applied;
+- debounced quick search;
+- 25 / 50 / 100 rows per page;
+- Previous / Next server-side paging.
+
+Laboratory mappings use LOINC and are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`. Automated Laboratory TERM_ID write-back is intentionally not enabled yet; Pharmacy remains the only automated write-back path until Laboratory UAT is completed.
