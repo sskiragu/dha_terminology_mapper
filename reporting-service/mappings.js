@@ -407,3 +407,56 @@ export async function applyMapping({ id, actor }) {
     return await getMappingWithConnection(connection, id);
   });
 }
+
+
+export async function revokeApproval({ id, reason, actor }) {
+  const cleanReason = String(reason || "").trim();
+  if (!cleanReason) throw httpError(400, "A reason is required to return an approved mapping for correction.");
+
+  return withDhaConnection(async connection => {
+    const current = await connection.execute(
+      `SELECT STATUS AS "status"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE WORKFLOW_ID = :id
+        FOR UPDATE`,
+      { id: Number(id) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const m = current.rows?.[0];
+    if (!m) {
+      await connection.rollback();
+      throw httpError(404, "Mapping was not found.");
+    }
+    if (m.status !== "APPROVED") {
+      await connection.rollback();
+      throw httpError(409, "Only approved mappings can be returned for correction.");
+    }
+
+    const result = await connection.execute(
+      `UPDATE CARE.DHA_MAPPING_WORKFLOW
+          SET STATUS = 'RETURNED',
+              APPROVED_BY = NULL,
+              APPROVED_DATE = NULL,
+              RETURNED_BY = :returned_by,
+              RETURNED_DATE = SYSDATE,
+              RETURN_REASON = :return_reason,
+              UPDATED_DATE = SYSDATE
+        WHERE WORKFLOW_ID = :id
+          AND STATUS = 'APPROVED'`,
+      {
+        returned_by: String(actor.username).slice(0, 100),
+        return_reason: cleanReason.slice(0, 1000),
+        id: Number(id),
+      }
+    );
+
+    if (result.rowsAffected !== 1) {
+      await connection.rollback();
+      throw httpError(409, "Approval state changed before it could be returned.");
+    }
+
+    await connection.commit();
+    return await getMappingWithConnection(connection, id);
+  });
+}
