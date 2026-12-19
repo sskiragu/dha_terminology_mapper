@@ -155,6 +155,28 @@ export async function createMapping({ department, careCode, termId, actor }) {
       throw httpError(400, `${department} mappings must use ${expectedSystem}, not ${t.system}.`);
     }
 
+    const returned = await connection.execute(
+      `SELECT WORKFLOW_ID AS "workflowId"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE TARGET_TABLE = :target_table
+          AND TARGET_KEY_COLUMN = :target_key_column
+          AND TARGET_KEY_VALUE = :target_key_value
+          AND STATUS = 'RETURNED'
+          AND ROWNUM = 1`,
+      {
+        target_table: target.table,
+        target_key_column: target.keyColumn,
+        target_key_value: String(careCode).slice(0, 100),
+      },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    if (returned.rows?.length) {
+      throw httpError(
+        409,
+        `This Care record has a returned mapping awaiting correction (workflow ${returned.rows[0].workflowId}). Correct that mapping instead of creating another.`
+      );
+    }
+
     const duplicate = await connection.execute(
       `SELECT WORKFLOW_ID AS "workflowId", STATUS AS "status"
          FROM CARE.DHA_MAPPING_WORKFLOW
@@ -219,7 +241,7 @@ export async function submitMapping({ id, actor }) {
               RETURN_REASON = NULL,
               UPDATED_DATE = SYSDATE
         WHERE WORKFLOW_ID = :id
-          AND STATUS IN ('DRAFT','RETURNED')`,
+          AND STATUS = 'DRAFT'`,
       {
         submitted_by: String(actor.username).slice(0, 100),
         id: Number(id),
@@ -227,7 +249,7 @@ export async function submitMapping({ id, actor }) {
       { autoCommit: true }
     );
     if (r.rowsAffected !== 1) {
-      throw httpError(409, "Only draft/returned mappings can be submitted.");
+      throw httpError(409, "Only draft mappings can be submitted. Returned mappings must be corrected first.");
     }
     return await getMappingWithConnection(connection, id);
   });
@@ -458,5 +480,125 @@ export async function revokeApproval({ id, reason, actor }) {
 
     await connection.commit();
     return await getMappingWithConnection(connection, id);
+  });
+}
+
+
+export async function correctReturnedMapping({ id, termId, actor }) {
+  return withDhaConnection(async connection => {
+    const current = await connection.execute(
+      `SELECT
+          STATUS AS "status",
+          DEPARTMENT AS "department",
+          TARGET_TABLE AS "targetTable",
+          TARGET_KEY_COLUMN AS "targetKeyColumn",
+          TARGET_KEY_VALUE AS "careCode",
+          TERM_ID AS "oldTermId"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE WORKFLOW_ID = :id
+        FOR UPDATE`,
+      { id: Number(id) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const m = current.rows?.[0];
+    if (!m) {
+      await connection.rollback();
+      throw httpError(404, "Mapping was not found.");
+    }
+    if (m.status !== "RETURNED") {
+      await connection.rollback();
+      throw httpError(409, "Only returned mappings can be corrected.");
+    }
+
+    const expectedSystem = SYSTEM_BY_DEPARTMENT[m.department];
+    if (!expectedSystem) {
+      await connection.rollback();
+      throw httpError(400, "Unsupported mapping department.");
+    }
+
+    const term = await connection.execute(
+      `SELECT
+          TERM_ID AS "termId",
+          SOURCE_SYSTEM AS "system",
+          ACTIVE_FLAG AS "activeFlag"
+         FROM CARE.DHA_TERM_CONCEPT
+        WHERE TERM_ID = :term_id`,
+      { term_id: Number(termId) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const t = term.rows?.[0];
+    if (!t) {
+      await connection.rollback();
+      throw httpError(404, "Terminology concept was not found.");
+    }
+    if (t.activeFlag !== "Y") {
+      await connection.rollback();
+      throw httpError(409, "Retired/inactive terminology concepts cannot be used for a correction.");
+    }
+    if (t.system !== expectedSystem) {
+      await connection.rollback();
+      throw httpError(400, `${m.department} mappings must use ${expectedSystem}, not ${t.system}.`);
+    }
+
+    const duplicate = await connection.execute(
+      `SELECT WORKFLOW_ID AS "workflowId", STATUS AS "status"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE TARGET_TABLE = :target_table
+          AND TARGET_KEY_COLUMN = :target_key_column
+          AND TARGET_KEY_VALUE = :target_key_value
+          AND TERM_ID = :term_id
+          AND WORKFLOW_ID <> :id
+          AND STATUS NOT IN ('CANCELLED','FAILED','RETURNED')
+          AND ROWNUM = 1`,
+      {
+        target_table: m.targetTable,
+        target_key_column: m.targetKeyColumn,
+        target_key_value: m.careCode,
+        term_id: Number(termId),
+        id: Number(id),
+      },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    if (duplicate.rows?.length) {
+      await connection.rollback();
+      throw httpError(409, `The corrected mapping already exists with status ${duplicate.rows[0].status}.`);
+    }
+
+    const result = await connection.execute(
+      `UPDATE CARE.DHA_MAPPING_WORKFLOW
+          SET TERM_ID = :term_id,
+              STATUS = 'DRAFT',
+              MAPPED_BY = :mapped_by,
+              MAPPED_DATE = SYSDATE,
+              SUBMITTED_BY = NULL,
+              SUBMITTED_DATE = NULL,
+              APPROVED_BY = NULL,
+              APPROVED_DATE = NULL,
+              RETURNED_BY = NULL,
+              RETURNED_DATE = NULL,
+              RETURN_REASON = NULL,
+              COMMENTS = NULL,
+              APPLIED_BY = NULL,
+              APPLIED_DATE = NULL,
+              UPDATED_DATE = SYSDATE
+        WHERE WORKFLOW_ID = :id
+          AND STATUS = 'RETURNED'`,
+      {
+        term_id: Number(termId),
+        mapped_by: String(actor.username).slice(0, 100),
+        id: Number(id),
+      }
+    );
+
+    if (result.rowsAffected !== 1) {
+      await connection.rollback();
+      throw httpError(409, "Returned mapping state changed before correction.");
+    }
+
+    await connection.commit();
+    const row = await getMappingWithConnection(connection, id);
+    return { ...row, previousTermId: Number(m.oldTermId) };
   });
 }
