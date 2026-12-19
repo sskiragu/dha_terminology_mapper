@@ -29,5 +29,12 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
+      - name: Check reporting-service syntax
+        run: |
+          node --check reporting-service/index.js
+          node --check reporting-service/source-records.js
+          node --check reporting-service/mappings.js
+          node --check reporting-service/oracle.js
+
       - name: Build application
         run: npm run build
