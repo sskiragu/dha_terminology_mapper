@@ -223,3 +223,20 @@ export async function revokeOracleApproval(
     body: JSON.stringify(payload),
   });
 }
+
+
+export async function correctOracleMapping(
+  id: string,
+  payload: {
+    termId: number;
+    actor: { username: string; displayName: string };
+  }
+) {
+  return internalFetch<OracleMapping & { previousTermId: number }>(
+    `/mappings/${encodeURIComponent(id)}/correct`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
