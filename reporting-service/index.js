@@ -46,6 +46,7 @@ app.get("/records", auth, asyncRoute(async (req, res) => {
   const q = String(req.query.q || "");
   const activity = String(req.query.activity || "ALL").toUpperCase();
   const category = String(req.query.category || "");
+  const mappingState = String(req.query.mappingState || "").toUpperCase();
   const page = Math.max(1, Number(req.query.page || 1));
   const pageSize = [25, 50, 100].includes(Number(req.query.pageSize))
     ? Number(req.query.pageSize)
@@ -53,7 +54,7 @@ app.get("/records", auth, asyncRoute(async (req, res) => {
   if (!["PHARMACY", "LABORATORY", "RADIOLOGY"].includes(department)) {
     return res.status(400).json({ error: "Invalid department" });
   }
-  res.json(await getSourceRecords({ department, q, activity, category, page, pageSize }));
+  res.json(await getSourceRecords({ department, q, activity, category, mappingState, page, pageSize }));
 }));
 
 app.get("/record-categories", auth, asyncRoute(async (req, res) => {
