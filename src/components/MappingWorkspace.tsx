@@ -77,6 +77,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
   const [department, setDepartment] = useState(session.department || "PHARMACY");
   const [q, setQ] = useState("");
   const [activity, setActivity] = useState("ALL");
+  const [mappingState, setMappingState] = useState("");
   const [category, setCategory] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [page, setPage] = useState(1);
@@ -107,6 +108,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         q,
         activity,
         category,
+        mappingState,
         page: String(page),
         pageSize: String(pageSize),
       });
@@ -164,7 +166,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
   useEffect(() => {
     const t = setTimeout(load, q.trim() ? 300 : 0);
     return () => clearTimeout(t);
-  }, [department, activity, category, page, pageSize, q]);
+  }, [department, activity, category, mappingState, page, pageSize, q]);
 
   async function search() {
     if (termQ.trim().length < 2) {
@@ -293,7 +295,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
       <div className="grid lg:grid-cols-[1.15fr_.85fr] gap-4">
       <section className="card overflow-hidden">
         <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-3">
-          <div className="grid md:grid-cols-2 xl:grid-cols-[180px_minmax(220px,1fr)_170px_130px] gap-2">
+          <div className="grid md:grid-cols-2 xl:grid-cols-[180px_minmax(220px,1fr)_170px_170px_130px] gap-2">
             <select
               disabled={!!session.department && session.role !== "ADMIN"}
               value={department}
@@ -335,6 +337,24 @@ export default function MappingWorkspace({ session }: { session: Session }) {
               <option value="ACTIVE">Active</option>
               <option value="INACTIVE">Inactive</option>
               <option value="UNKNOWN">Unknown</option>
+            </select>
+
+            <select
+              value={mappingState}
+              onChange={e => {
+                setMappingState(e.target.value);
+                setPage(1);
+                setSelected(null);
+              }}
+              className="input"
+            >
+              <option value="">All mapping states</option>
+              <option value="UNMAPPED">Unmapped</option>
+              <option value="DRAFT">Draft</option>
+              <option value="SUBMITTED">Submitted</option>
+              <option value="APPROVED">Approved</option>
+              <option value="RETURNED">Returned for correction</option>
+              <option value="APPLIED">Applied</option>
             </select>
 
             <select
@@ -432,9 +452,9 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                     )}
                   </td>
                   <td className="p-3">
-                    {mappingStatusByCode.get(r.careCode) ? (
-                      <span className={`status-pill ${statusClass(mappingStatusByCode.get(r.careCode)!)}`}>
-                        {mappingStatusByCode.get(r.careCode)}
+                    {String(r.attributes?.mappingState || mappingStatusByCode.get(r.careCode) || "UNMAPPED") !== "UNMAPPED" ? (
+                      <span className={`status-pill ${statusClass(String(r.attributes?.mappingState || mappingStatusByCode.get(r.careCode)))}`}>
+                        {String(r.attributes?.mappingState || mappingStatusByCode.get(r.careCode))}
                       </span>
                     ) : (
                       <span className="text-xs text-slate-400">UNMAPPED</span>
