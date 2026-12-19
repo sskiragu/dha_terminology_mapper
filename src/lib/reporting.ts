@@ -6,6 +6,22 @@ export type SourceRecord = {
   attributes: Record<string, unknown>;
 };
 
+export type SourceCategory = {
+  code: string;
+  label: string;
+  count?: number;
+};
+
+export type SourceRecordPage = {
+  records: SourceRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  configRequired?: boolean;
+  message?: string;
+};
+
 export type TerminologyConcept = {
   termId: number;
   system: string;
@@ -82,16 +98,23 @@ export async function fetchSourceRecords(params: {
   department: string;
   q?: string;
   activity?: string;
-  limit?: number;
+  category?: string;
+  page?: number;
+  pageSize?: number;
 }) {
   const { base } = config();
   const url = new URL("/records", base);
   Object.entries(params).forEach(([k, v]) => {
     if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
   });
-  return internalFetch<{ records: SourceRecord[]; configRequired?: boolean; message?: string }>(
-    url.pathname + url.search
-  );
+  return internalFetch<SourceRecordPage>(url.pathname + url.search);
+}
+
+export async function fetchSourceCategories(department: string) {
+  const { base } = config();
+  const url = new URL("/record-categories", base);
+  url.searchParams.set("department", department);
+  return internalFetch<{ categories: SourceCategory[] }>(url.pathname + url.search);
 }
 
 export async function searchTerminology(params: {
