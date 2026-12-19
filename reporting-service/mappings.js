@@ -304,3 +304,106 @@ export async function reviewMapping({ id, decision, comment, actor }) {
     return await getMappingWithConnection(connection, id);
   });
 }
+
+
+export async function applyMapping({ id, actor }) {
+  return withDhaConnection(async connection => {
+    const current = await connection.execute(
+      `SELECT
+          STATUS AS "status",
+          DEPARTMENT AS "department",
+          TARGET_TABLE AS "targetTable",
+          TARGET_KEY_COLUMN AS "targetKeyColumn",
+          TARGET_KEY_VALUE AS "careCode",
+          TERM_ID AS "termId"
+         FROM CARE.DHA_MAPPING_WORKFLOW
+        WHERE WORKFLOW_ID = :id
+        FOR UPDATE`,
+      { id: Number(id) },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const m = current.rows?.[0];
+    if (!m) {
+      await connection.rollback();
+      throw httpError(404, "Mapping was not found.");
+    }
+    if (m.status !== "APPROVED") {
+      await connection.rollback();
+      throw httpError(409, "Only approved mappings can be applied to Care2000.");
+    }
+
+    if (
+      m.department !== "PHARMACY" ||
+      m.targetTable !== "PR_PRODUCT" ||
+      m.targetKeyColumn !== "PR_PROD_CODE"
+    ) {
+      await connection.rollback();
+      throw httpError(
+        409,
+        "Automated write-back is currently enabled only for Pharmacy QUEST.PR_PRODUCT."
+      );
+    }
+
+    const product = await connection.execute(
+      `SELECT TERM_ID AS "existingTermId"
+         FROM QUEST.PR_PRODUCT
+        WHERE PR_PROD_CODE = :care_code
+        FOR UPDATE`,
+      { care_code: m.careCode },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    if (!product.rows?.length) {
+      await connection.rollback();
+      throw httpError(404, `Care product '${m.careCode}' was not found in QUEST.PR_PRODUCT.`);
+    }
+    if (product.rows.length !== 1) {
+      await connection.rollback();
+      throw httpError(409, `Care product '${m.careCode}' is not unique in QUEST.PR_PRODUCT.`);
+    }
+
+    const existingTermId = product.rows[0].existingTermId;
+    if (existingTermId !== null && existingTermId !== undefined && Number(existingTermId) !== Number(m.termId)) {
+      await connection.rollback();
+      throw httpError(
+        409,
+        `Care product already has TERM_ID ${existingTermId}; approved mapping requests ${m.termId}. Resolve the conflict before applying.`
+      );
+    }
+
+    const productUpdate = await connection.execute(
+      `UPDATE QUEST.PR_PRODUCT
+          SET TERM_ID = :term_id
+        WHERE PR_PROD_CODE = :care_code`,
+      { term_id: Number(m.termId), care_code: m.careCode }
+    );
+
+    if (productUpdate.rowsAffected !== 1) {
+      await connection.rollback();
+      throw httpError(409, "Write-back did not update exactly one Care product. No changes were committed.");
+    }
+
+    const workflowUpdate = await connection.execute(
+      `UPDATE CARE.DHA_MAPPING_WORKFLOW
+          SET STATUS = 'APPLIED',
+              APPLIED_BY = :applied_by,
+              APPLIED_DATE = SYSDATE,
+              UPDATED_DATE = SYSDATE
+        WHERE WORKFLOW_ID = :id
+          AND STATUS = 'APPROVED'`,
+      {
+        applied_by: String(actor.username).slice(0, 100),
+        id: Number(id),
+      }
+    );
+
+    if (workflowUpdate.rowsAffected !== 1) {
+      await connection.rollback();
+      throw httpError(409, "Workflow state changed before write-back. No changes were committed.");
+    }
+
+    await connection.commit();
+    return await getMappingWithConnection(connection, id);
+  });
+}
