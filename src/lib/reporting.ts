@@ -198,3 +198,14 @@ export async function reviewOracleMapping(
     body: JSON.stringify(payload),
   });
 }
+
+
+export async function applyOracleMapping(
+  id: string,
+  actor: { username: string; displayName: string }
+) {
+  return internalFetch<OracleMapping>(`/mappings/${encodeURIComponent(id)}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ actor }),
+  });
+}
