@@ -79,14 +79,22 @@ Care source: `QUEST.PR_PRODUCT`
 Terminology: `HPT`
 
 ### Laboratory
-Care source: configure the confirmed Lab master SQL in:
-`reporting-service/sql/laboratory.sql`
+Care source: `CARE.ORG_INS_PROCEDURE`  
+Logical key: `OI_PROC_SEQ_NO`  
+Scope: `OI_PROC_DEPT='LAB'`  
+Category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
 
 Terminology: `LOINC`
 
 ### Radiology
-Care source: configure the confirmed Radiology master SQL in:
-`reporting-service/sql/radiology.sql`
+Care source: `CARE.ORG_INS_PROCEDURE`  
+Logical key: `OI_PROC_SEQ_NO`  
+Category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
+
+Radiology shares this Care table with many other service departments. Do not classify every `OI_PROC_GRP_CD` as Radiology. Run `sql/04_discover_org_ins_procedure_scope.sql` and configure the verified scope using:
+
+- `RADIOLOGY_PROC_DEPT_VALUES` — comma-separated Care department values; and/or
+- `RADIOLOGY_GROUP_CODES` — comma-separated group codes when an additional group restriction is required.
 
 Terminology: `SNOMED_CT` when an approved/licensed source is available.
 
@@ -239,6 +247,12 @@ Current source worklists:
   - category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
   - repeated organization rows (`OI_CD`) are collapsed into one logical service in the worklist
   - searchable by procedure sequence, description and procedure group
+- **Radiology services** — `CARE.ORG_INS_PROCEDURE`
+  - logical service key: `OI_PROC_SEQ_NO`
+  - category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
+  - repeated organization rows (`OI_CD`) are collapsed into one logical service
+  - source scope is configured only after confirming the real Radiology `OI_PROC_DEPT` and/or group codes with `sql/04_discover_org_ins_procedure_scope.sql`
+  - searchable by procedure sequence, description and procedure group
 
 Worklist controls:
 - category filter;
@@ -248,4 +262,4 @@ Worklist controls:
 - 25 / 50 / 100 rows per page;
 - Previous / Next server-side paging.
 
-Laboratory mappings use LOINC and are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`. Automated Laboratory TERM_ID write-back is intentionally not enabled yet; Pharmacy remains the only automated write-back path until Laboratory UAT is completed.
+Laboratory mappings use LOINC and Radiology mappings use SNOMED CT when that terminology source is available. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`. Automated Laboratory/Radiology TERM_ID write-back is intentionally not enabled yet; Pharmacy remains the only automated write-back path until service UAT is completed.
