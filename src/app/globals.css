@@ -200,3 +200,98 @@ button:disabled { cursor: not-allowed; }
   .app-nav { padding: 8px 11px; }
   .brand-subtitle { display: none; }
 }
+
+
+.terminology-source-tabs {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 8px;
+  padding: 10px;
+}
+.terminology-source-tab {
+  text-align: left;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+.terminology-source-tab:hover { border-color: #bfdbfe; background: #f8fbff; }
+.terminology-source-tab b { display: block; color: #172033; font-size: 14px; }
+.terminology-source-tab span {
+  display: block; margin-top: 4px; color: #718096; font-size: 11px; line-height: 1.35;
+}
+.terminology-source-tab-active {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  box-shadow: inset 0 0 0 1px #dbeafe;
+}
+.terminology-source-tab-active b { color: #1d4ed8; }
+
+.terminology-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(280px,1.6fr) minmax(220px,1fr) 170px 130px;
+  gap: 8px;
+}
+.terminology-mobile-row {
+  width: 100%;
+  display: block;
+  padding: 14px;
+  background: #fff;
+  border: 0;
+}
+.terminology-mobile-row:hover { background: #f8fbff; }
+.terminology-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 10px;
+}
+.terminology-detail-grid > div {
+  border: 1px solid #e5eaf1;
+  border-radius: 10px;
+  padding: 12px;
+  background: #f8fafc;
+  min-width: 0;
+}
+.terminology-detail-grid small {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  font-weight: 800;
+}
+.terminology-detail-grid b {
+  display: block;
+  margin-top: 4px;
+  color: #172033;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .terminology-filter-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+@media (max-width: 700px) {
+  .hero-panel { padding: 16px; border-radius: 14px; }
+  .page-title { font-size: 23px; }
+  .page-subtitle { font-size: 13px; }
+  .terminology-source-tabs { grid-template-columns: 1fr; }
+  .terminology-filter-grid { grid-template-columns: 1fr; }
+  .terminology-detail-grid { grid-template-columns: 1fr 1fr; }
+  .app-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nav-link { flex: 0 0 auto; }
+}
+
+@media (max-width: 460px) {
+  .terminology-detail-grid { grid-template-columns: 1fr; }
+  .brand-title { font-size: 14px; }
+  .brand-mark { width: 36px; height: 36px; }
+  .header-button { padding: 7px 9px; }
+}
