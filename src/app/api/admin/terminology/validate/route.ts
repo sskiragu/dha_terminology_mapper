@@ -8,7 +8,7 @@ import { audit } from "@/lib/audit";
 
 const schema = z.object({
   uploadId: z.string().uuid(),
-  source: z.enum(["all", "loinc", "hpt"]).default("all"),
+  source: z.enum(["all", "loinc", "hpt", "snomed"]).default("all"),
 });
 
 export async function POST(req: NextRequest) {
