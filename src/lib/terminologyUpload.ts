@@ -10,7 +10,7 @@ export type UploadMeta = {
   uploadedBy: string;
   uploadedByName: string;
   validatedAt?: string;
-  validatedSource?: "all" | "loinc" | "hpt";
+  validatedSource?: "all" | "loinc" | "hpt" | "snomed";
   validationSummary?: Record<string, unknown>;
 };
 
