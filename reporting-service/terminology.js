@@ -6,6 +6,7 @@ import { withDhaConnection, withImportConnection, oracledb } from "./oracle.js";
 
 const ENTRY_LOINC = "Terminologies/loinc/concepts.jsonl";
 const ENTRY_HPT = "Terminologies/ppb-hpt/concepts.jsonl";
+const ENTRY_SNOMED = "Terminologies/snomed-ct/concepts.jsonl";
 let importRunning = false;
 
 function httpError(status, message) {
@@ -21,8 +22,8 @@ function envNumber(name, fallback) {
 
 function normalizeSourceScope(source) {
   const v = String(source || "all").toLowerCase();
-  if (!["all", "loinc", "hpt"].includes(v)) {
-    throw httpError(400, "source must be all, loinc, or hpt");
+  if (!["all", "loinc", "hpt", "snomed"].includes(v)) {
+    throw httpError(400, "source must be all, loinc, hpt, or snomed");
   }
   return v;
 }
@@ -62,6 +63,10 @@ function keepLoinc(obj) {
 }
 function keepHpt(obj) {
   return obj.concept_class === "Code";
+}
+
+function keepSnomed(obj) {
+  return obj.concept_class === "SNOMED_CT";
 }
 
 function validateText(name, value, max, required = false) {
@@ -222,11 +227,15 @@ async function processEntry({
   const maxUncompressedBytes =
     (expectedSource === "LOINC"
       ? envNumber("MAX_LOINC_UNCOMPRESSED_MB", 1600)
-      : envNumber("MAX_HPT_UNCOMPRESSED_MB", 100)) * 1024 * 1024;
+      : expectedSource === "SNOMED_CT"
+        ? envNumber("MAX_SNOMED_UNCOMPRESSED_MB", 200)
+        : envNumber("MAX_HPT_UNCOMPRESSED_MB", 100)) * 1024 * 1024;
   const maxLines =
     expectedSource === "LOINC"
       ? envNumber("MAX_LOINC_LINES", 400000)
-      : envNumber("MAX_HPT_LINES", 100000);
+      : expectedSource === "SNOMED_CT"
+        ? envNumber("MAX_SNOMED_LINES", 200000)
+        : envNumber("MAX_HPT_LINES", 100000);
 
   let lineNo = 0, parsed = 0, loaded = 0, skipped = 0, active = 0, retired = 0, bytesRead = 0;
   const seen = new Set();
@@ -317,9 +326,6 @@ export async function searchTerminology({ system, q, includeInactive = false, li
   const allowed = new Set(["LOINC", "HPT", "SNOMED_CT", "ICD11", "ICHI"]);
   const normalized = String(system || "").toUpperCase();
   if (!allowed.has(normalized)) throw httpError(400, "Unsupported terminology system.");
-  if (normalized === "SNOMED_CT") {
-    return { results: [], message: "SNOMED CT is not loaded yet. Import only an approved/licensed source." };
-  }
   if (!q || String(q).trim().length < 2) return { results: [] };
 
   return withDhaConnection(async connection => {
@@ -448,6 +454,7 @@ export async function importTerminologyPackage({
     const required = [];
     if (scope === "all" || scope === "loinc") required.push(ENTRY_LOINC);
     if (scope === "all" || scope === "hpt") required.push(ENTRY_HPT);
+    if (scope === "snomed") required.push(ENTRY_SNOMED);
     for (const entry of required) {
       if (!directory.files.some(f => f.path === entry)) {
         throw httpError(400, `Required terminology file is missing: ${entry}`);
@@ -478,6 +485,17 @@ export async function importTerminologyPackage({
           entryName: ENTRY_HPT,
           keepFn: keepHpt,
           expectedSource: "HPT",
+          dryRun: true,
+          connection: null,
+          batchSize,
+        }));
+      }
+      if (scope === "snomed") {
+        results.push(await processEntry({
+          directory,
+          entryName: ENTRY_SNOMED,
+          keepFn: keepSnomed,
+          expectedSource: "SNOMED_CT",
           dryRun: true,
           connection: null,
           batchSize,
@@ -518,6 +536,9 @@ export async function importTerminologyPackage({
         if (scope === "all" || scope === "hpt") {
           before.HPT = await sourceCount(connection, "HPT");
         }
+        if (scope === "snomed") {
+          before.SNOMED_CT = await sourceCount(connection, "SNOMED_CT");
+        }
 
         batchId = await startImportBatch(connection, meta, scope);
 
@@ -546,6 +567,18 @@ export async function importTerminologyPackage({
           });
           results.push(r);
         }
+        if (scope === "snomed") {
+          const r = await processEntry({
+            directory,
+            entryName: ENTRY_SNOMED,
+            keepFn: keepSnomed,
+            expectedSource: "SNOMED_CT",
+            dryRun: false,
+            connection,
+            batchSize,
+          });
+          results.push(r);
+        }
 
         const summary = combineResults(results);
         Object.assign(progress, summary);
@@ -561,6 +594,12 @@ export async function importTerminologyPackage({
           newCount += Math.max(
             0,
             (await sourceCount(connection, "HPT")) - before.HPT
+          );
+        }
+        if (before.SNOMED_CT !== undefined) {
+          newCount += Math.max(
+            0,
+            (await sourceCount(connection, "SNOMED_CT")) - before.SNOMED_CT
           );
         }
 
