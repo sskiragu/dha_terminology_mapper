@@ -351,55 +351,152 @@ export async function applyMapping({ id, actor }) {
       throw httpError(409, "Only approved mappings can be applied to Care2000.");
     }
 
+    let appliedRows = 0;
+
     if (
-      m.department !== "PHARMACY" ||
-      m.targetTable !== "PR_PRODUCT" ||
-      m.targetKeyColumn !== "PR_PROD_CODE"
+      m.department === "PHARMACY" &&
+      m.targetTable === "PR_PRODUCT" &&
+      m.targetKeyColumn === "PR_PROD_CODE"
     ) {
-      await connection.rollback();
-      throw httpError(
-        409,
-        "Automated write-back is currently enabled only for Pharmacy QUEST.PR_PRODUCT."
+      const product = await connection.execute(
+        `SELECT TERM_ID AS "existingTermId"
+           FROM QUEST.PR_PRODUCT
+          WHERE PR_PROD_CODE = :care_code
+          FOR UPDATE`,
+        { care_code: m.careCode },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
       );
-    }
 
-    const product = await connection.execute(
-      `SELECT TERM_ID AS "existingTermId"
-         FROM QUEST.PR_PRODUCT
-        WHERE PR_PROD_CODE = :care_code
-        FOR UPDATE`,
-      { care_code: m.careCode },
-      { outFormat: oracledb.OUT_FORMAT_OBJECT }
-    );
+      if (!product.rows?.length) {
+        await connection.rollback();
+        throw httpError(404, `Care product '${m.careCode}' was not found in QUEST.PR_PRODUCT.`);
+      }
+      if (product.rows.length !== 1) {
+        await connection.rollback();
+        throw httpError(409, `Care product '${m.careCode}' is not unique in QUEST.PR_PRODUCT.`);
+      }
 
-    if (!product.rows?.length) {
-      await connection.rollback();
-      throw httpError(404, `Care product '${m.careCode}' was not found in QUEST.PR_PRODUCT.`);
-    }
-    if (product.rows.length !== 1) {
-      await connection.rollback();
-      throw httpError(409, `Care product '${m.careCode}' is not unique in QUEST.PR_PRODUCT.`);
-    }
+      const existingTermId = product.rows[0].existingTermId;
+      if (
+        existingTermId !== null &&
+        existingTermId !== undefined &&
+        Number(existingTermId) !== Number(m.termId)
+      ) {
+        await connection.rollback();
+        throw httpError(
+          409,
+          `Care product already has TERM_ID ${existingTermId}; approved mapping requests ${m.termId}. Resolve the conflict before applying.`
+        );
+      }
 
-    const existingTermId = product.rows[0].existingTermId;
-    if (existingTermId !== null && existingTermId !== undefined && Number(existingTermId) !== Number(m.termId)) {
-      await connection.rollback();
-      throw httpError(
-        409,
-        `Care product already has TERM_ID ${existingTermId}; approved mapping requests ${m.termId}. Resolve the conflict before applying.`
+      const productUpdate = await connection.execute(
+        `UPDATE QUEST.PR_PRODUCT
+            SET TERM_ID = :term_id
+          WHERE PR_PROD_CODE = :care_code`,
+        { term_id: Number(m.termId), care_code: m.careCode }
       );
-    }
 
-    const productUpdate = await connection.execute(
-      `UPDATE QUEST.PR_PRODUCT
-          SET TERM_ID = :term_id
-        WHERE PR_PROD_CODE = :care_code`,
-      { term_id: Number(m.termId), care_code: m.careCode }
-    );
+      if (productUpdate.rowsAffected !== 1) {
+        await connection.rollback();
+        throw httpError(409, "Write-back did not update exactly one Care product. No changes were committed.");
+      }
+      appliedRows = productUpdate.rowsAffected;
+    } else if (
+      ["LABORATORY", "RADIOLOGY"].includes(m.department) &&
+      m.targetTable === "ORG_INS_PROCEDURE" &&
+      m.targetKeyColumn === "OI_PROC_SEQ_NO"
+    ) {
+      const col = await connection.execute(
+        `SELECT COUNT(*) AS "cnt"
+           FROM ALL_TAB_COLUMNS
+          WHERE OWNER = 'CARE'
+            AND TABLE_NAME = 'ORG_INS_PROCEDURE'
+            AND COLUMN_NAME = 'TERM_ID'`,
+        {},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      );
 
-    if (productUpdate.rowsAffected !== 1) {
+      if (Number(col.rows?.[0]?.cnt || 0) === 0) {
+        await connection.rollback();
+        throw httpError(
+          409,
+          "CARE.ORG_INS_PROCEDURE.TERM_ID does not exist. Run sql/05_add_service_term_id_writeback.sql first."
+        );
+      }
+
+      const departmentCode = m.department === "LABORATORY" ? "LAB" : "RAD";
+      const serviceCode = Number(m.careCode);
+      if (!Number.isFinite(serviceCode)) {
+        await connection.rollback();
+        throw httpError(409, `Invalid ORG_INS_PROCEDURE service code '${m.careCode}'.`);
+      }
+
+      const serviceRows = await connection.execute(
+        `SELECT TERM_ID AS "existingTermId"
+           FROM CARE.ORG_INS_PROCEDURE
+          WHERE OI_PROC_DEPT = :department_code
+            AND OI_PROC_SEQ_NO = :care_code
+          FOR UPDATE`,
+        {
+          department_code: departmentCode,
+          care_code: serviceCode,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      );
+
+      if (!serviceRows.rows?.length) {
+        await connection.rollback();
+        throw httpError(
+          404,
+          `Care service '${m.careCode}' was not found in ORG_INS_PROCEDURE department ${departmentCode}.`
+        );
+      }
+
+      const existingIds = [
+        ...new Set(
+          serviceRows.rows
+            .map(x => x.existingTermId)
+            .filter(x => x !== null && x !== undefined)
+            .map(Number)
+        ),
+      ];
+
+      if (existingIds.length > 1) {
+        await connection.rollback();
+        throw httpError(
+          409,
+          `Care service has inconsistent existing TERM_ID values across its ${serviceRows.rows.length} physical rows. Resolve them before applying.`
+        );
+      }
+
+      if (existingIds.length === 1 && existingIds[0] !== Number(m.termId)) {
+        await connection.rollback();
+        throw httpError(
+          409,
+          `Care service already has TERM_ID ${existingIds[0]}; approved mapping requests ${m.termId}. Resolve the conflict before applying.`
+        );
+      }
+
+      const serviceUpdate = await connection.execute(
+        `UPDATE CARE.ORG_INS_PROCEDURE
+            SET TERM_ID = :term_id
+          WHERE OI_PROC_DEPT = :department_code
+            AND OI_PROC_SEQ_NO = :care_code`,
+        {
+          term_id: Number(m.termId),
+          department_code: departmentCode,
+          care_code: serviceCode,
+        }
+      );
+
+      if (!serviceUpdate.rowsAffected || serviceUpdate.rowsAffected < 1) {
+        await connection.rollback();
+        throw httpError(409, "Service write-back updated no Care rows. No changes were committed.");
+      }
+      appliedRows = serviceUpdate.rowsAffected;
+    } else {
       await connection.rollback();
-      throw httpError(409, "Write-back did not update exactly one Care product. No changes were committed.");
+      throw httpError(409, "This approved mapping target is not enabled for automated Care write-back.");
     }
 
     const workflowUpdate = await connection.execute(
@@ -422,10 +519,10 @@ export async function applyMapping({ id, actor }) {
     }
 
     await connection.commit();
-    return await getMappingWithConnection(connection, id);
+    const row = await getMappingWithConnection(connection, id);
+    return { ...row, appliedRows };
   });
 }
-
 
 export async function revokeApproval({ id, reason, actor }) {
   const cleanReason = String(reason || "").trim();
