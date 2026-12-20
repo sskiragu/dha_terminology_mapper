@@ -221,10 +221,14 @@ async function procedureRecords(connection, department, { q, activity, category,
   const scope = procedureScope(department);
   const pg = safePage(page, pageSize);
   const hasTermId = await hasColumn(connection, "CARE", "ORG_INS_PROCEDURE", "TERM_ID");
+  const hasActive = await hasColumn(connection, "CARE", "ORG_INS_PROCEDURE", "OI_PROC_ACTIVE");
   const termIdSelect = hasTermId ? 'MAX(oi.TERM_ID) AS "existingTermId",' : 'CAST(NULL AS NUMBER) AS "existingTermId",';
   const termIdVariantsSelect = hasTermId
     ? 'COUNT(DISTINCT oi.TERM_ID) AS "termIdVariants",'
     : '0 AS "termIdVariants",';
+  const activitySelect = hasActive
+    ? 'MAX(oi.OI_PROC_ACTIVE) AS "activityRaw",'
+    : 'CAST(NULL AS VARCHAR2(30)) AS "activityRaw",';
 
   if (!scope) {
     return {
@@ -238,7 +242,7 @@ async function procedureRecords(connection, department, { q, activity, category,
     };
   }
 
-  const activitySql = activityPredicate("oi.OI_PROC_ACTIVE", activity, scope.prefix);
+  const activitySql = activityPredicate(hasActive ? "oi.OI_PROC_ACTIVE" : null, activity, scope.prefix);
   const whereSql = `
     WHERE ${scope.sourceFilter}
       AND (:q IS NULL
@@ -289,7 +293,7 @@ async function procedureRecords(connection, department, { q, activity, category,
            SELECT
              oi.OI_PROC_SEQ_NO AS "careCode",
              MAX(oi.OI_PROC_SEQ_DES) AS "description",
-             MAX(oi.OI_PROC_ACTIVE) AS "activityRaw",
+             ${activitySelect}
              MAX(oi.OI_PROC_DEPT) AS "procedureDepartment",
              MAX(oi.OI_PROC_GRP_CD) AS "categoryCode",
              MAX(oi.OI_PROC_GRP_DES) AS "categoryName",
