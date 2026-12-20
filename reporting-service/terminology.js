@@ -534,7 +534,7 @@ export async function browseTerminology({
     const binds = {
       system: normalized,
       q: String(q || "").trim() || null,
-      group_code: group || null,
+      ...(hasBrowse ? { group_code: group || null } : {}),
     };
 
     const count = await connection.execute(
