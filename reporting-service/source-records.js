@@ -14,6 +14,31 @@ const demo = {
   ],
 };
 
+const columnCache = new Map();
+
+async function hasColumn(connection, owner, tableName, columnName) {
+  const key = `${owner}.${tableName}.${columnName}`;
+  if (columnCache.has(key)) return columnCache.get(key);
+
+  const r = await connection.execute(
+    `SELECT COUNT(*) AS "cnt"
+       FROM ALL_TAB_COLUMNS
+      WHERE OWNER = :owner
+        AND TABLE_NAME = :table_name
+        AND COLUMN_NAME = :column_name`,
+    {
+      owner: owner.toUpperCase(),
+      table_name: tableName.toUpperCase(),
+      column_name: columnName.toUpperCase(),
+    },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+
+  const exists = Number(r.rows?.[0]?.cnt || 0) > 0;
+  columnCache.set(key, exists);
+  return exists;
+}
+
 function normalizedStatus(raw, prefix = "PHARMACY") {
   if (raw === null || raw === undefined || raw === "") return "UNKNOWN";
   const v = String(raw).trim().toUpperCase();
@@ -195,6 +220,11 @@ function procedureScope(department) {
 async function procedureRecords(connection, department, { q, activity, category, mappingState, page, pageSize }) {
   const scope = procedureScope(department);
   const pg = safePage(page, pageSize);
+  const hasTermId = await hasColumn(connection, "CARE", "ORG_INS_PROCEDURE", "TERM_ID");
+  const termIdSelect = hasTermId ? 'MAX(oi.TERM_ID) AS "existingTermId",' : 'CAST(NULL AS NUMBER) AS "existingTermId",';
+  const termIdVariantsSelect = hasTermId
+    ? 'COUNT(DISTINCT oi.TERM_ID) AS "termIdVariants",'
+    : '0 AS "termIdVariants",';
 
   if (!scope) {
     return {
@@ -263,6 +293,8 @@ async function procedureRecords(connection, department, { q, activity, category,
              MAX(oi.OI_PROC_DEPT) AS "procedureDepartment",
              MAX(oi.OI_PROC_GRP_CD) AS "categoryCode",
              MAX(oi.OI_PROC_GRP_DES) AS "categoryName",
+             ${termIdSelect}
+             ${termIdVariantsSelect}
              COUNT(*) AS "organizationRows",
              COUNT(DISTINCT oi.OI_CD) AS "organizationCount",
              COUNT(DISTINCT oi.OI_PROC_GRP_CD) AS "groupVariants",
@@ -296,6 +328,8 @@ async function procedureRecords(connection, department, { q, activity, category,
         procedureDepartment: x.procedureDepartment,
         categoryCode: x.categoryCode,
         categoryName: x.categoryName,
+        existingTermId: x.existingTermId,
+        termIdVariants: Number(x.termIdVariants || 0),
         organizationRows: Number(x.organizationRows || 0),
         organizationCount: Number(x.organizationCount || 0),
         groupVariants: Number(x.groupVariants || 0),
