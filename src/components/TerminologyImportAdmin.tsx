@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-type SourceScope = "all" | "loinc" | "hpt";
+type SourceScope = "all" | "loinc" | "hpt" | "snomed";
 type ImportSummary = {
   dryRun: boolean;
   source: SourceScope;
@@ -203,6 +203,7 @@ export default function TerminologyImportAdmin() {
   const expected = useMemo(() => {
     if (source === "loinc") return "LOINC only";
     if (source === "hpt") return "MOH/PPB HPT only";
+    if (source === "snomed") return "SNOMED CT only";
     return "LOINC + MOH/PPB HPT";
   }, [source]);
 
@@ -267,6 +268,7 @@ export default function TerminologyImportAdmin() {
               <option value="all">LOINC + HPT</option>
               <option value="loinc">LOINC only</option>
               <option value="hpt">HPT only</option>
+              <option value="snomed">SNOMED CT only</option>
             </select>
           </label>
         </div>
@@ -274,7 +276,8 @@ export default function TerminologyImportAdmin() {
         <div className="mt-3 text-xs text-slate-600">
           {expected}. LOINC loads actual LOINC concepts with source status ACTIVE or
           DEPRECATED; Parts, Answer Lists, TRIAL and DISCOURAGED concepts are excluded.
-          HPT loads concept_class = Code. Retired concepts are retained for history but
+          HPT loads concept_class = Code. SNOMED CT loads concept_class = SNOMED_CT from
+          Terminologies/snomed-ct/concepts.jsonl. Retired concepts are retained for history but
           are unavailable for new mappings.
         </div>
 
