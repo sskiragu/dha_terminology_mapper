@@ -94,6 +94,62 @@ function conceptName(obj) {
   return validateText("id", obj.id, 100, true);
 }
 
+function browseClassification(obj, expectedSource) {
+  const extras = obj.extras || {};
+
+  if (expectedSource === "HPT") {
+    const prefix = String(obj.id || "").match(/^([A-Za-z]+)/)?.[1]?.toUpperCase() || "OTHER";
+    const names = {
+      GE: "Generic concepts",
+      PH: "Pharmaceutical products",
+      AC: "Active components",
+      DF: "Dosage forms",
+      RT: "Routes of administration",
+      UM: "Units of measure",
+    };
+    return {
+      browse_group_code: prefix,
+      browse_group_name: names[prefix] || prefix,
+      browse_subgroup_code: null,
+      browse_subgroup_name: null,
+    };
+  }
+
+  if (expectedSource === "LOINC") {
+    const group = extras.CLASS || extras.Class || "OTHER";
+    const subgroup = extras.ORDER_OBS || extras.Order_Obs || null;
+    return {
+      browse_group_code: validateText("extras.CLASS", group, 100, false),
+      browse_group_name: validateText("extras.CLASS", group, 300, false),
+      browse_subgroup_code: validateText("extras.ORDER_OBS", subgroup, 100, false),
+      browse_subgroup_name: validateText("extras.ORDER_OBS", subgroup, 300, false),
+    };
+  }
+
+  if (expectedSource === "SNOMED_CT") {
+    const group =
+      extras.HIERARCHY ||
+      extras.SEMANTIC_TAG ||
+      extras["Semantic tag"] ||
+      extras.DEMO_GROUP ||
+      "SNOMED CT concepts";
+    const subgroup = extras.MODULE || extras.MODULE_ID || null;
+    return {
+      browse_group_code: validateText("SNOMED browse group", group, 100, false),
+      browse_group_name: validateText("SNOMED browse group", group, 300, false),
+      browse_subgroup_code: validateText("SNOMED module", subgroup, 100, false),
+      browse_subgroup_name: validateText("SNOMED module", subgroup, 300, false),
+    };
+  }
+
+  return {
+    browse_group_code: null,
+    browse_group_name: null,
+    browse_subgroup_code: null,
+    browse_subgroup_name: null,
+  };
+}
+
 function toBind(obj, rawJson, expectedSource) {
   const sourceSystem = validateText("source", obj.source, 30, true);
   if (sourceSystem !== expectedSource) {
@@ -109,6 +165,7 @@ function toBind(obj, rawJson, expectedSource) {
     retired_flag: retired ? "Y" : "N",
     version_no: validateText("version", obj.version, 100, false),
     source_json: rawJson,
+    ...browseClassification(obj, expectedSource),
   };
 }
 
@@ -123,7 +180,11 @@ USING (
     :active_flag AS active_flag,
     :retired_flag AS retired_flag,
     :version_no AS version_no,
-    :source_json AS source_json
+    :source_json AS source_json,
+    :browse_group_code AS browse_group_code,
+    :browse_group_name AS browse_group_name,
+    :browse_subgroup_code AS browse_subgroup_code,
+    :browse_subgroup_name AS browse_subgroup_name
   FROM dual
 ) s
 ON (
@@ -137,13 +198,21 @@ WHEN MATCHED THEN UPDATE SET
   t.RETIRED_FLAG = s.retired_flag,
   t.VERSION_NO = s.version_no,
   t.SOURCE_JSON = s.source_json,
+  t.BROWSE_GROUP_CODE = s.browse_group_code,
+  t.BROWSE_GROUP_NAME = s.browse_group_name,
+  t.BROWSE_SUBGROUP_CODE = s.browse_subgroup_code,
+  t.BROWSE_SUBGROUP_NAME = s.browse_subgroup_name,
   t.UPDATED_DATE = SYSDATE
 WHEN NOT MATCHED THEN INSERT (
   SOURCE_SYSTEM, SOURCE_CONCEPT_ID, CONCEPT_NAME, CONCEPT_TYPE,
-  ACTIVE_FLAG, RETIRED_FLAG, VERSION_NO, SOURCE_JSON, CREATED_DATE, UPDATED_DATE
+  ACTIVE_FLAG, RETIRED_FLAG, VERSION_NO, SOURCE_JSON,
+  BROWSE_GROUP_CODE, BROWSE_GROUP_NAME, BROWSE_SUBGROUP_CODE, BROWSE_SUBGROUP_NAME,
+  CREATED_DATE, UPDATED_DATE
 ) VALUES (
   s.source_system, s.source_concept_id, s.concept_name, s.concept_type,
-  s.active_flag, s.retired_flag, s.version_no, s.source_json, SYSDATE, SYSDATE
+  s.active_flag, s.retired_flag, s.version_no, s.source_json,
+  s.browse_group_code, s.browse_group_name, s.browse_subgroup_code, s.browse_subgroup_name,
+  SYSDATE, SYSDATE
 )`;
 
 const BIND_DEFS = {
@@ -155,6 +224,10 @@ const BIND_DEFS = {
   retired_flag: { type: oracledb.STRING, maxSize: 1 },
   version_no: { type: oracledb.STRING, maxSize: 100 },
   source_json: { type: oracledb.CLOB },
+  browse_group_code: { type: oracledb.STRING, maxSize: 100 },
+  browse_group_name: { type: oracledb.STRING, maxSize: 300 },
+  browse_subgroup_code: { type: oracledb.STRING, maxSize: 100 },
+  browse_subgroup_name: { type: oracledb.STRING, maxSize: 300 },
 };
 
 async function sourceCount(connection, system) {
@@ -369,6 +442,159 @@ export async function searchTerminology({ system, q, includeInactive = false, li
       { outFormat: oracledb.OUT_FORMAT_OBJECT }
     );
     return { results: r.rows };
+  });
+}
+
+
+async function browseColumnsAvailable(connection) {
+  const r = await connection.execute(
+    `SELECT COUNT(*) AS "cnt"
+       FROM ALL_TAB_COLUMNS
+      WHERE OWNER = 'CARE'
+        AND TABLE_NAME = 'DHA_TERM_CONCEPT'
+        AND COLUMN_NAME IN (
+          'BROWSE_GROUP_CODE','BROWSE_GROUP_NAME',
+          'BROWSE_SUBGROUP_CODE','BROWSE_SUBGROUP_NAME'
+        )`,
+    {},
+    { outFormat: oracledb.OUT_FORMAT_OBJECT }
+  );
+  return Number(r.rows?.[0]?.cnt || 0) === 4;
+}
+
+export async function terminologyGroups({ system }) {
+  const allowed = new Set(["LOINC", "HPT", "SNOMED_CT", "ICD11", "ICHI"]);
+  const normalized = String(system || "").toUpperCase();
+  if (!allowed.has(normalized)) throw httpError(400, "Unsupported terminology system.");
+
+  return withDhaConnection(async connection => {
+    if (!(await browseColumnsAvailable(connection))) {
+      return {
+        groups: [],
+        message: "Browse grouping columns are not installed yet. Run sql/07_add_terminology_browse_columns.sql.",
+      };
+    }
+
+    const r = await connection.execute(
+      `SELECT
+         NVL(BROWSE_GROUP_CODE, 'UNGROUPED') AS "code",
+         NVL(MAX(BROWSE_GROUP_NAME), NVL(BROWSE_GROUP_CODE, 'Ungrouped')) AS "label",
+         COUNT(*) AS "count",
+         SUM(CASE WHEN ACTIVE_FLAG = 'Y' THEN 1 ELSE 0 END) AS "active"
+       FROM CARE.DHA_TERM_CONCEPT
+       WHERE SOURCE_SYSTEM = :system
+       GROUP BY NVL(BROWSE_GROUP_CODE, 'UNGROUPED')
+       ORDER BY NVL(MAX(BROWSE_GROUP_NAME), NVL(BROWSE_GROUP_CODE, 'Ungrouped'))`,
+      { system: normalized },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    return { groups: r.rows };
+  });
+}
+
+export async function browseTerminology({
+  system, q = "", group = "", status = "ACTIVE", page = 1, pageSize = 50
+}) {
+  const allowed = new Set(["LOINC", "HPT", "SNOMED_CT", "ICD11", "ICHI"]);
+  const normalized = String(system || "").toUpperCase();
+  if (!allowed.has(normalized)) throw httpError(400, "Unsupported terminology system.");
+
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = [25, 50, 100].includes(Number(pageSize)) ? Number(pageSize) : 50;
+  const startRow = (safePage - 1) * safePageSize;
+  const endRow = safePage * safePageSize;
+  const normalizedStatus = String(status || "ACTIVE").toUpperCase();
+  if (!["ALL", "ACTIVE", "RETIRED"].includes(normalizedStatus)) {
+    throw httpError(400, "status must be ALL, ACTIVE, or RETIRED");
+  }
+
+  return withDhaConnection(async connection => {
+    const hasBrowse = await browseColumnsAvailable(connection);
+    const groupPredicate = hasBrowse
+      ? "AND (:group_code IS NULL OR NVL(t.BROWSE_GROUP_CODE, 'UNGROUPED') = :group_code)"
+      : "";
+    const groupSelect = hasBrowse
+      ? `t.BROWSE_GROUP_CODE AS "groupCode",
+         t.BROWSE_GROUP_NAME AS "groupName",
+         t.BROWSE_SUBGROUP_CODE AS "subgroupCode",
+         t.BROWSE_SUBGROUP_NAME AS "subgroupName",`
+      : `CAST(NULL AS VARCHAR2(100)) AS "groupCode",
+         CAST(NULL AS VARCHAR2(300)) AS "groupName",
+         CAST(NULL AS VARCHAR2(100)) AS "subgroupCode",
+         CAST(NULL AS VARCHAR2(300)) AS "subgroupName",`;
+
+    const statusPredicate =
+      normalizedStatus === "ACTIVE"
+        ? "AND t.ACTIVE_FLAG = 'Y'"
+        : normalizedStatus === "RETIRED"
+          ? "AND t.RETIRED_FLAG = 'Y'"
+          : "";
+
+    const binds = {
+      system: normalized,
+      q: String(q || "").trim() || null,
+      group_code: group || null,
+    };
+
+    const count = await connection.execute(
+      `SELECT COUNT(*) AS "total"
+         FROM CARE.DHA_TERM_CONCEPT t
+        WHERE t.SOURCE_SYSTEM = :system
+          ${statusPredicate}
+          ${groupPredicate}
+          AND (
+            :q IS NULL
+            OR UPPER(t.SOURCE_CONCEPT_ID) LIKE '%' || UPPER(:q) || '%'
+            OR UPPER(t.CONCEPT_NAME) LIKE '%' || UPPER(:q) || '%'
+          )`,
+      binds,
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const rows = await connection.execute(
+      `SELECT *
+         FROM (
+           SELECT src.*, ROWNUM AS "rn"
+           FROM (
+             SELECT
+               t.TERM_ID AS "termId",
+               t.SOURCE_SYSTEM AS "system",
+               t.SOURCE_CONCEPT_ID AS "code",
+               t.CONCEPT_NAME AS "display",
+               t.CONCEPT_TYPE AS "conceptType",
+               t.ACTIVE_FLAG AS "activeFlag",
+               t.RETIRED_FLAG AS "retiredFlag",
+               t.VERSION_NO AS "versionNo",
+               ${groupSelect}
+               t.UPDATED_DATE AS "updatedAt"
+             FROM CARE.DHA_TERM_CONCEPT t
+            WHERE t.SOURCE_SYSTEM = :system
+              ${statusPredicate}
+              ${groupPredicate}
+              AND (
+                :q IS NULL
+                OR UPPER(t.SOURCE_CONCEPT_ID) LIKE '%' || UPPER(:q) || '%'
+                OR UPPER(t.CONCEPT_NAME) LIKE '%' || UPPER(:q) || '%'
+              )
+            ORDER BY t.CONCEPT_NAME, t.SOURCE_CONCEPT_ID
+           ) src
+           WHERE ROWNUM <= :end_row
+         )
+         WHERE "rn" > :start_row`,
+      { ...binds, end_row: endRow, start_row: startRow },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+
+    const total = Number(count.rows?.[0]?.total || 0);
+    return {
+      records: rows.rows,
+      total,
+      page: safePage,
+      pageSize: safePageSize,
+      totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+      groupingAvailable: hasBrowse,
+    };
   });
 }
 
