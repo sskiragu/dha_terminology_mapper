@@ -4,6 +4,8 @@ import { initOraclePools, poolState } from "./oracle.js";
 import { getSourceRecords, getSourceCategories } from "./source-records.js";
 import {
   searchTerminology,
+  browseTerminology,
+  terminologyGroups,
   terminologySummary,
   importHistory,
   importTerminologyPackage,
@@ -72,6 +74,21 @@ app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
     includeInactive: String(req.query.includeInactive || "false") === "true",
     limit: req.query.limit,
   }));
+}));
+
+app.get("/terminologies/browse", auth, asyncRoute(async (req, res) => {
+  res.json(await browseTerminology({
+    system: req.query.system,
+    q: req.query.q,
+    group: req.query.group,
+    status: req.query.status,
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  }));
+}));
+
+app.get("/terminologies/groups", auth, asyncRoute(async (req, res) => {
+  res.json(await terminologyGroups({ system: req.query.system }));
 }));
 
 app.get("/terminologies/summary", auth, asyncRoute(async (_req, res) => {
