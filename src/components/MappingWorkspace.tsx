@@ -292,10 +292,10 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         </div>
       </section>
 
-      <div className="grid 2xl:grid-cols-[minmax(0,1.15fr)_minmax(380px,.85fr)] gap-4">
+      <div className="mapping-workspace-grid">
       <section className="card overflow-hidden">
         <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-3">
-          <div className="grid sm:grid-cols-2 2xl:grid-cols-[180px_minmax(220px,1fr)_170px_170px_130px] gap-2">
+          <div className="mapping-filter-grid">
             <select
               disabled={!!session.department && session.role !== "ADMIN"}
               value={department}
@@ -408,61 +408,75 @@ export default function MappingWorkspace({ session }: { session: Session }) {
           </div>
         )}
 
-        <div className="overflow-auto max-h-[650px]">
-          <table className="w-full text-sm min-w-[980px]">
-            <thead className="sticky top-0 bg-slate-100">
+        <div className="mapping-list-scroll">
+          <table className="mapping-list-table">
+            <thead className="sticky top-0 z-10 bg-slate-100">
               <tr>
-                <th className="text-left p-3">Care code</th>
-                <th className="text-left p-3">Description</th>
-                <th className="text-left p-3">Category</th>
-                <th className="text-left p-3">Care TERM_ID</th>
-                <th className="text-left p-3">Mapping</th>
-                <th className="text-left p-3">Source</th>
+                <th>Care code</th>
+                <th>Description</th>
+                <th>Care TERM_ID</th>
+                <th>Mapping</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => (
-                <tr
-                  key={r.careCode}
-                  className={`border-t ${
-                    selected?.careCode === r.careCode ? "bg-blue-50" : ""
-                  }`}
-                >
-                  <td className="p-3">
-                    <button
-                      className="text-blue-700 underline"
-                      onClick={() => setSelected(r)}
-                    >
-                      {r.careCode}
-                    </button>
-                  </td>
-                  <td className="p-3">{r.description}</td>
-                  <td className="p-3">
-                    <div className="text-xs font-medium text-slate-700">
-                      {String(r.attributes?.categoryName || r.attributes?.categoryCode || "—")}
-                    </div>
-                  </td>
-                  <td className="p-3">
-                    {r.attributes?.existingTermId ? (
-                      <span className="status-pill bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">
-                        {String(r.attributes.existingTermId)}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                  <td className="p-3">
-                    {String(r.attributes?.mappingState || mappingStatusByCode.get(r.careCode) || "UNMAPPED") !== "UNMAPPED" ? (
-                      <span className={`status-pill ${statusClass(String(r.attributes?.mappingState || mappingStatusByCode.get(r.careCode)))}`}>
-                        {String(r.attributes?.mappingState || mappingStatusByCode.get(r.careCode))}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-400">UNMAPPED</span>
-                    )}
-                  </td>
-                  <td className="p-3">{r.activityStatus}</td>
-                </tr>
-              ))}
+              {rows.map(r => {
+                const rowState = String(
+                  r.attributes?.mappingState || mappingStatusByCode.get(r.careCode) || "UNMAPPED"
+                );
+                const categoryLabel = String(
+                  r.attributes?.categoryName || r.attributes?.categoryCode || "Uncategorized"
+                );
+                return (
+                  <tr
+                    key={r.careCode}
+                    onClick={() => setSelected(r)}
+                    onKeyDown={e => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelected(r);
+                      }
+                    }}
+                    tabIndex={0}
+                    className={`mapping-list-row ${
+                      selected?.careCode === r.careCode ? "mapping-list-row-selected" : ""
+                    }`}
+                  >
+                    <td className="mapping-code-cell">
+                      <span className="mapping-code-link">{r.careCode}</span>
+                    </td>
+                    <td className="mapping-description-cell">
+                      <div className="mapping-description">{r.description}</div>
+                      <div className="mapping-row-meta">
+                        <span>{categoryLabel}</span>
+                        {r.activityStatus && r.activityStatus !== "UNKNOWN" && (
+                          <>
+                            <span className="mapping-meta-dot">•</span>
+                            <span>{r.activityStatus}</span>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                    <td className="mapping-term-cell">
+                      {r.attributes?.existingTermId ? (
+                        <span className="status-pill bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">
+                          {String(r.attributes.existingTermId)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="mapping-state-cell">
+                      {rowState !== "UNMAPPED" ? (
+                        <span className={`status-pill ${statusClass(rowState)}`}>
+                          {rowState}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold text-slate-400">UNMAPPED</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -496,13 +510,13 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         </div>
       </section>
 
-      <aside className="card p-5 min-w-0">
+      <aside className="card mapping-detail-panel min-w-0">
         {!selected ? (
           <p className="text-slate-500">Select a Care2000 record.</p>
         ) : (
           <>
             <div className="text-xs uppercase text-slate-500">{toDept(department)}</div>
-            <h2 className="font-bold text-lg mt-1">
+            <h2 className="mapping-detail-title font-bold mt-1">
               {selected.careCode} · {selected.description}
             </h2>
 
