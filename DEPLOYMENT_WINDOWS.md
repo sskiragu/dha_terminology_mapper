@@ -64,11 +64,10 @@ Set:
 - separate import account
 - `INTERNAL_TOKEN` equal to the main app's `REPORTING_SERVICE_TOKEN`
 - exactly the same `TERMINOLOGY_IMPORT_DIR`
-- after running `sql\04_discover_org_ins_procedure_scope.sql`, set the verified Radiology scope:
-  - `RADIOLOGY_PROC_DEPT_VALUES=<verified Care department value(s)>`
-  - optionally `RADIOLOGY_GROUP_CODES=<verified Radiology group codes>` when the department value alone is too broad
+Laboratory is fixed to `CARE.ORG_INS_PROCEDURE.OI_PROC_DEPT='LAB'`.
+Radiology is fixed to `CARE.ORG_INS_PROCEDURE.OI_PROC_DEPT='RAD'`.
 
-Laboratory is fixed to `CARE.ORG_INS_PROCEDURE.OI_PROC_DEPT='LAB'`. Radiology also uses `CARE.ORG_INS_PROCEDURE`, but its scope must be confirmed from the target Care database rather than guessed from group-code names.
+Before Laboratory/Radiology Apply-to-Care UAT, run `sql\05_add_service_term_id_writeback.sql` on the target Care database.
 
 Keep `HOST=127.0.0.1`.
 
