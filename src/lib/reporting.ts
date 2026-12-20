@@ -135,6 +135,55 @@ export async function searchTerminology(params: {
   );
 }
 
+
+export type TerminologyBrowseRecord = TerminologyConcept & {
+  groupCode?: string | null;
+  groupName?: string | null;
+  subgroupCode?: string | null;
+  subgroupName?: string | null;
+  updatedAt?: string | null;
+};
+
+export type TerminologyBrowseGroup = {
+  code: string;
+  label: string;
+  count: number;
+  active: number;
+};
+
+export async function browseTerminology(params: {
+  system: string;
+  q?: string;
+  group?: string;
+  status?: "ALL" | "ACTIVE" | "RETIRED";
+  page?: number;
+  pageSize?: number;
+}) {
+  const { base } = config();
+  const url = new URL("/terminologies/browse", base);
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+  });
+  return internalFetch<{
+    records: TerminologyBrowseRecord[];
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+    groupingAvailable: boolean;
+  }>(url.pathname + url.search);
+}
+
+export async function getTerminologyGroups(system: string) {
+  const { base } = config();
+  const url = new URL("/terminologies/groups", base);
+  url.searchParams.set("system", system);
+  return internalFetch<{
+    groups: TerminologyBrowseGroup[];
+    message?: string;
+  }>(url.pathname + url.search);
+}
+
 export async function getTerminologySummary() {
   return internalFetch<{
     systems: Array<{
