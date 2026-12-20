@@ -1,9 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { withReadConnection, oracledb } from "./oracle.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const demo = {
   PHARMACY: [
@@ -29,12 +24,6 @@ function normalizedStatus(raw, prefix = "PHARMACY") {
   if (active.includes(v)) return "ACTIVE";
   if (inactive.includes(v)) return "INACTIVE";
   return "UNKNOWN";
-}
-
-function customSql(file) {
-  const p = path.resolve(__dirname, file);
-  if (!fs.existsSync(p)) return null;
-  return fs.readFileSync(p, "utf8");
 }
 
 function safePage(page, pageSize) {
@@ -185,11 +174,56 @@ async function pharmacyRecords(connection, { q, activity, category, mappingState
   };
 }
 
-async function laboratoryRecords(connection, { q, activity, category, mappingState, page, pageSize }) {
+function procedureScope(department) {
+  if (department === "LABORATORY") {
+    return {
+      sourceFilter: "oi.OI_PROC_DEPT = 'LAB'",
+      prefix: "LABORATORY",
+    };
+  }
+
+  if (department === "RADIOLOGY") {
+    const deptValues = literalValues("RADIOLOGY_PROC_DEPT_VALUES", "");
+    const groupValues = literalValues("RADIOLOGY_GROUP_CODES", "");
+
+    if (!deptValues.length && !groupValues.length) return null;
+
+    const filters = [];
+    if (deptValues.length) {
+      filters.push(`UPPER(NVL(oi.OI_PROC_DEPT, '')) IN (${deptValues.map(x => `'${x}'`).join(",")})`);
+    }
+    if (groupValues.length) {
+      filters.push(`UPPER(NVL(oi.OI_PROC_GRP_CD, '')) IN (${groupValues.map(x => `'${x}'`).join(",")})`);
+    }
+
+    return {
+      sourceFilter: filters.join(" AND "),
+      prefix: "RADIOLOGY",
+    };
+  }
+
+  return null;
+}
+
+async function procedureRecords(connection, department, { q, activity, category, mappingState, page, pageSize }) {
+  const scope = procedureScope(department);
   const pg = safePage(page, pageSize);
-  const activitySql = activityPredicate("oi.OI_PROC_ACTIVE", activity, "LABORATORY");
+
+  if (!scope) {
+    return {
+      configRequired: true,
+      message:
+        "Radiology uses CARE.ORG_INS_PROCEDURE, but its Care department/group scope is not confirmed yet. " +
+        "Set RADIOLOGY_PROC_DEPT_VALUES and/or RADIOLOGY_GROUP_CODES after running sql/04_discover_org_ins_procedure_scope.sql.",
+      records: [],
+      total: 0,
+      ...pg,
+    };
+  }
+
+  const activitySql = activityPredicate("oi.OI_PROC_ACTIVE", activity, scope.prefix);
   const whereSql = `
-    WHERE oi.OI_PROC_DEPT = 'LAB'
+    WHERE ${scope.sourceFilter}
       AND (:q IS NULL
            OR TO_CHAR(oi.OI_PROC_SEQ_NO) LIKE '%' || :q || '%'
            OR UPPER(oi.OI_PROC_SEQ_DES) LIKE '%' || UPPER(:q) || '%'
@@ -203,22 +237,26 @@ async function laboratoryRecords(connection, { q, activity, category, mappingSta
       ${activitySql}
   `;
 
+  const mappingJoin = `
+    LEFT JOIN (
+      SELECT
+        TARGET_KEY_VALUE,
+        MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
+      FROM CARE.DHA_MAPPING_WORKFLOW
+      WHERE DEPARTMENT = '${department}'
+        AND TARGET_TABLE = 'ORG_INS_PROCEDURE'
+        AND TARGET_KEY_COLUMN = 'OI_PROC_SEQ_NO'
+      GROUP BY TARGET_KEY_VALUE
+    ) mw
+      ON mw.TARGET_KEY_VALUE = TO_CHAR(oi.OI_PROC_SEQ_NO)
+  `;
+
   const count = await connection.execute(
     `SELECT COUNT(*) AS "total"
        FROM (
          SELECT oi.OI_PROC_SEQ_NO
          FROM CARE.ORG_INS_PROCEDURE oi
-         LEFT JOIN (
-           SELECT
-             TARGET_KEY_VALUE,
-             MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
-           FROM CARE.DHA_MAPPING_WORKFLOW
-           WHERE DEPARTMENT = 'LABORATORY'
-             AND TARGET_TABLE = 'ORG_INS_PROCEDURE'
-             AND TARGET_KEY_COLUMN = 'OI_PROC_SEQ_NO'
-           GROUP BY TARGET_KEY_VALUE
-         ) mw
-           ON mw.TARGET_KEY_VALUE = TO_CHAR(oi.OI_PROC_SEQ_NO)
+         ${mappingJoin}
          ${whereSql}
          GROUP BY oi.OI_PROC_SEQ_NO
        )`,
@@ -239,21 +277,12 @@ async function laboratoryRecords(connection, { q, activity, category, mappingSta
              MAX(oi.OI_PROC_GRP_CD) AS "categoryCode",
              MAX(oi.OI_PROC_GRP_DES) AS "categoryName",
              COUNT(*) AS "organizationRows",
+             COUNT(DISTINCT oi.OI_CD) AS "organizationCount",
              COUNT(DISTINCT oi.OI_PROC_GRP_CD) AS "groupVariants",
              COUNT(DISTINCT oi.OI_PROC_SEQ_DES) AS "descriptionVariants",
              MAX(mw.MAPPING_STATUS) AS "mappingState"
            FROM CARE.ORG_INS_PROCEDURE oi
-           LEFT JOIN (
-             SELECT
-               TARGET_KEY_VALUE,
-               MAX(STATUS) KEEP (DENSE_RANK LAST ORDER BY WORKFLOW_ID) AS MAPPING_STATUS
-             FROM CARE.DHA_MAPPING_WORKFLOW
-             WHERE DEPARTMENT = 'LABORATORY'
-               AND TARGET_TABLE = 'ORG_INS_PROCEDURE'
-               AND TARGET_KEY_COLUMN = 'OI_PROC_SEQ_NO'
-             GROUP BY TARGET_KEY_VALUE
-           ) mw
-             ON mw.TARGET_KEY_VALUE = TO_CHAR(oi.OI_PROC_SEQ_NO)
+           ${mappingJoin}
            ${whereSql}
            GROUP BY oi.OI_PROC_SEQ_NO
            ORDER BY MAX(oi.OI_PROC_SEQ_DES), oi.OI_PROC_SEQ_NO
@@ -261,7 +290,13 @@ async function laboratoryRecords(connection, { q, activity, category, mappingSta
          WHERE ROWNUM <= :end_row
        )
        WHERE "rn" > :start_row`,
-    { q: q || null, category: category || null, mapping_state: mappingState || null, end_row: pg.endRow, start_row: pg.startRow },
+    {
+      q: q || null,
+      category: category || null,
+      mapping_state: mappingState || null,
+      end_row: pg.endRow,
+      start_row: pg.startRow,
+    },
     { outFormat: oracledb.OUT_FORMAT_OBJECT }
   );
 
@@ -269,12 +304,13 @@ async function laboratoryRecords(connection, { q, activity, category, mappingSta
     records: result.rows.map(x => ({
       careCode: String(x.careCode),
       description: x.description,
-      activityStatus: normalizedStatus(x.activityRaw, "LABORATORY"),
+      activityStatus: normalizedStatus(x.activityRaw, scope.prefix),
       attributes: {
         procedureDepartment: x.procedureDepartment,
         categoryCode: x.categoryCode,
         categoryName: x.categoryName,
         organizationRows: Number(x.organizationRows || 0),
+        organizationCount: Number(x.organizationCount || 0),
         groupVariants: Number(x.groupVariants || 0),
         descriptionVariants: Number(x.descriptionVariants || 0),
         mappingState: x.mappingState || "UNMAPPED",
@@ -285,46 +321,13 @@ async function laboratoryRecords(connection, { q, activity, category, mappingSta
   };
 }
 
-async function customDepartmentRecords(connection, { department, q, activity, mappingState, page, pageSize }) {
-  const file = department === "RADIOLOGY" ? process.env.RADIOLOGY_SQL_FILE : null;
-  const sql = file && customSql(file);
-  const pg = safePage(page, pageSize);
-
-  if (!sql) {
-    return {
-      configRequired: true,
-      message:
-        `${department} Oracle source SQL is not configured yet. ` +
-        "Confirm the Care2000 department/master source before enabling it.",
-      records: [],
-      total: 0,
-      ...pg,
-    };
-  }
-
-  const result = await connection.execute(
-    sql,
-    { q: q || null, lim: Math.min(500, pg.endRow) },
-    { outFormat: oracledb.OUT_FORMAT_OBJECT }
-  );
-  let rows = result.rows.map(x => ({
-    careCode: x.careCode,
-    description: x.description,
-    activityStatus: normalizedStatus(x.activityRaw, department),
-    attributes: x.attributesJson ? JSON.parse(x.attributesJson) : {},
-  }));
-  if (activity !== "ALL") rows = rows.filter(x => x.activityStatus === activity);
-  if (mappingState) rows = rows.filter(x => String(x.attributes?.mappingState || "UNMAPPED") === String(mappingState));
-  const total = rows.length;
-  rows = rows.slice(pg.startRow, pg.endRow);
-  return { records: rows, total, ...pg };
-}
-
 async function queryOracle(params) {
   return withReadConnection(async connection => {
     if (params.department === "PHARMACY") return pharmacyRecords(connection, params);
-    if (params.department === "LABORATORY") return laboratoryRecords(connection, params);
-    return customDepartmentRecords(connection, params);
+    if (params.department === "LABORATORY" || params.department === "RADIOLOGY") {
+      return procedureRecords(connection, params.department, params);
+    }
+    return { records: [], total: 0, ...safePage(params.page, params.pageSize) };
   });
 }
 
@@ -359,21 +362,37 @@ export async function getSourceCategories({ department }) {
       return { categories: r.rows.map(x => ({ code: x.code, label: x.label || x.code, count: Number(x.count || 0) })) };
     }
 
-    if (department === "LABORATORY") {
+    if (department === "LABORATORY" || department === "RADIOLOGY") {
+      const scope = procedureScope(department);
+      if (!scope) {
+        return {
+          categories: [],
+          configRequired: true,
+          message:
+            "Radiology CARE.ORG_INS_PROCEDURE scope is not confirmed yet. Run sql/04_discover_org_ins_procedure_scope.sql first.",
+        };
+      }
+
       const r = await connection.execute(
         `SELECT
             OI_PROC_GRP_CD AS "code",
             MAX(NVL(OI_PROC_GRP_DES, OI_PROC_GRP_CD)) AS "label",
             COUNT(DISTINCT OI_PROC_SEQ_NO) AS "count"
-         FROM CARE.ORG_INS_PROCEDURE
-        WHERE OI_PROC_DEPT = 'LAB'
+         FROM CARE.ORG_INS_PROCEDURE oi
+        WHERE ${scope.sourceFilter}
           AND OI_PROC_GRP_CD IS NOT NULL
         GROUP BY OI_PROC_GRP_CD
         ORDER BY MAX(NVL(OI_PROC_GRP_DES, OI_PROC_GRP_CD)), OI_PROC_GRP_CD`,
         {},
         { outFormat: oracledb.OUT_FORMAT_OBJECT }
       );
-      return { categories: r.rows.map(x => ({ code: x.code, label: x.label || x.code, count: Number(x.count || 0) })) };
+      return {
+        categories: r.rows.map(x => ({
+          code: x.code,
+          label: x.label || x.code,
+          count: Number(x.count || 0),
+        })),
+      };
     }
 
     return { categories: [] };
