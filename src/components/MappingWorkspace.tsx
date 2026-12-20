@@ -292,10 +292,10 @@ export default function MappingWorkspace({ session }: { session: Session }) {
         </div>
       </section>
 
-      <div className="grid lg:grid-cols-[1.15fr_.85fr] gap-4">
+      <div className="grid 2xl:grid-cols-[minmax(0,1.15fr)_minmax(380px,.85fr)] gap-4">
       <section className="card overflow-hidden">
         <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-3">
-          <div className="grid md:grid-cols-2 xl:grid-cols-[180px_minmax(220px,1fr)_170px_170px_130px] gap-2">
+          <div className="grid sm:grid-cols-2 2xl:grid-cols-[180px_minmax(220px,1fr)_170px_170px_130px] gap-2">
             <select
               disabled={!!session.department && session.role !== "ADMIN"}
               value={department}
@@ -373,7 +373,7 @@ export default function MappingWorkspace({ session }: { session: Session }) {
             </select>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               value={q}
               onChange={e => {
@@ -515,7 +515,9 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                   TERM_ID {String(selected.attributes.existingTermId)}
                 </div>
                 <div className="text-xs text-indigo-700 mt-1">
-                  This value is currently stored in QUEST.PR_PRODUCT.TERM_ID.
+                  {department === "PHARMACY"
+                    ? "This value is currently stored in QUEST.PR_PRODUCT.TERM_ID."
+                    : "This value is currently stored in CARE.ORG_INS_PROCEDURE.TERM_ID for this logical service."}
                 </div>
               </div>
             ) : (
