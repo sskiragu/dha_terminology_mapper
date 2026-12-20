@@ -157,7 +157,7 @@ export async function getTerminologyImportHistory(limit = 20) {
 
 export async function runTerminologyImport(payload: {
   filePath: string;
-  source: "all" | "loinc" | "hpt";
+  source: "all" | "loinc" | "hpt" | "snomed";
   dryRun: boolean;
   fileName: string;
   sha256: string;
