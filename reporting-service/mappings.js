@@ -18,25 +18,15 @@ function targetForDepartment(department) {
     return { table: "PR_PRODUCT", keyColumn: "PR_PROD_CODE" };
   }
 
-  if (department === "LABORATORY") {
+  if (department === "LABORATORY" || department === "RADIOLOGY") {
+    const prefix = department === "LABORATORY" ? "LAB" : "RADIOLOGY";
     return {
-      table: (process.env.LAB_TARGET_TABLE || "ORG_INS_PROCEDURE").trim().toUpperCase(),
-      keyColumn: (process.env.LAB_TARGET_KEY_COLUMN || "OI_PROC_SEQ_NO").trim().toUpperCase(),
+      table: (process.env[`${prefix}_TARGET_TABLE`] || "ORG_INS_PROCEDURE").trim().toUpperCase(),
+      keyColumn: (process.env[`${prefix}_TARGET_KEY_COLUMN`] || "OI_PROC_SEQ_NO").trim().toUpperCase(),
     };
   }
 
-  const table = process.env.RADIOLOGY_TARGET_TABLE?.trim();
-  const keyColumn = process.env.RADIOLOGY_TARGET_KEY_COLUMN?.trim();
-  if (!table || !keyColumn) {
-    throw httpError(
-      409,
-      "RADIOLOGY target table/key is not configured yet. Confirm the Care2000 master table first."
-    );
-  }
-  if (!/^[A-Z0-9_]+$/i.test(table) || !/^[A-Z0-9_]+$/i.test(keyColumn)) {
-    throw httpError(500, "RADIOLOGY target table/key configuration is invalid.");
-  }
-  return { table: table.toUpperCase(), keyColumn: keyColumn.toUpperCase() };
+  throw httpError(400, "Unsupported mapping department.");
 }
 
 function rowToMapping(r) {
