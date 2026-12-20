@@ -1,3 +1,5 @@
+import http from "node:http";
+import https from "node:https";
 export type SourceRecord = {
   careCode: string;
   description: string;
@@ -204,6 +206,62 @@ export async function getTerminologyImportHistory(limit = 20) {
   }>(`/terminologies/import-history?limit=${encodeURIComponent(String(limit))}`);
 }
 
+
+function internalLongJsonPost<T>(pathname: string, body: unknown): Promise<T> {
+  const { base, token } = config();
+  const url = new URL(pathname, base);
+  const transport = url.protocol === "https:" ? https : http;
+  const payload = JSON.stringify(body);
+  const timeoutMs = Math.max(
+    60_000,
+    Number(process.env.REPORTING_IMPORT_TIMEOUT_MS || 30 * 60 * 1000)
+  );
+
+  return new Promise<T>((resolve, reject) => {
+    const req = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || undefined,
+        path: url.pathname + url.search,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload),
+          "x-internal-token": token,
+        },
+      },
+      res => {
+        const chunks: Buffer[] = [];
+        res.on("data", chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          let parsed: any = null;
+          try {
+            parsed = raw ? JSON.parse(raw) : null;
+          } catch {
+            return reject(new Error(raw || `Reporting service ${res.statusCode || 500}`));
+          }
+
+          if ((res.statusCode || 500) < 200 || (res.statusCode || 500) >= 300) {
+            return reject(new Error(parsed?.error || `Reporting service ${res.statusCode}`));
+          }
+          resolve(parsed as T);
+        });
+      }
+    );
+
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(
+        `Terminology import exceeded ${Math.round(timeoutMs / 60000)} minutes. Check import history before retrying.`
+      ));
+    });
+    req.on("error", reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
 export async function runTerminologyImport(payload: {
   filePath: string;
   source: "all" | "loinc" | "hpt" | "snomed";
@@ -212,10 +270,7 @@ export async function runTerminologyImport(payload: {
   sha256: string;
   actor: string;
 }) {
-  return internalFetch<Record<string, any>>("/terminologies/import", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return internalLongJsonPost<Record<string, any>>("/terminologies/import", payload);
 }
 
 export async function listOracleMappings(params: {
