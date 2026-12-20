@@ -183,21 +183,8 @@ function procedureScope(department) {
   }
 
   if (department === "RADIOLOGY") {
-    const deptValues = literalValues("RADIOLOGY_PROC_DEPT_VALUES", "");
-    const groupValues = literalValues("RADIOLOGY_GROUP_CODES", "");
-
-    if (!deptValues.length && !groupValues.length) return null;
-
-    const filters = [];
-    if (deptValues.length) {
-      filters.push(`UPPER(NVL(oi.OI_PROC_DEPT, '')) IN (${deptValues.map(x => `'${x}'`).join(",")})`);
-    }
-    if (groupValues.length) {
-      filters.push(`UPPER(NVL(oi.OI_PROC_GRP_CD, '')) IN (${groupValues.map(x => `'${x}'`).join(",")})`);
-    }
-
     return {
-      sourceFilter: filters.join(" AND "),
+      sourceFilter: "oi.OI_PROC_DEPT = 'RAD'",
       prefix: "RADIOLOGY",
     };
   }
