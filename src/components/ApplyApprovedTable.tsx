@@ -51,9 +51,14 @@ export default function ApplyApprovedTable({
   }, []);
 
   async function apply(row: Mapping) {
+    const target =
+      row.department === "PHARMACY"
+        ? "QUEST.PR_PRODUCT.TERM_ID"
+        : "CARE.ORG_INS_PROCEDURE.TERM_ID";
+
     if (!confirm(
-      `Apply TERM_ID ${row.termId} to Care2000 product ${row.careCode}?\n\n` +
-      `This will update QUEST.PR_PRODUCT.TERM_ID and mark workflow ${row.id} as APPLIED.`
+      `Apply TERM_ID ${row.termId} to Care2000 record ${row.careCode}?\n\n` +
+      `This will update ${target} and mark workflow ${row.id} as APPLIED.`
     )) return;
 
     setBusyId(row.id);
@@ -65,7 +70,10 @@ export default function ApplyApprovedTable({
         setMessage(j.error || "Apply failed");
         return;
       }
-      setMessage(`Applied TERM_ID ${j.termId} to ${j.careCode} successfully.`);
+      setMessage(
+        `Applied TERM_ID ${j.termId} to ${j.careCode} successfully` +
+        (j.appliedRows ? ` across ${j.appliedRows} Care row(s).` : ".")
+      );
       await load();
     } finally {
       setBusyId(null);
@@ -111,8 +119,8 @@ export default function ApplyApprovedTable({
           <h1 className="page-title">Approved mappings</h1>
           <p className="page-subtitle">
             Department reviewers can return an approved mapping for correction before write-back.
-            Authorized integration users can apply a verified Pharmacy mapping to
-            <b> QUEST.PR_PRODUCT.TERM_ID</b>.
+            Authorized integration users can apply verified mappings to the corresponding Care
+            <b> TERM_ID</b> field.
           </p>
         </div>
         <span className="status-pill bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
@@ -168,9 +176,8 @@ export default function ApplyApprovedTable({
                       {canApply && (
                         <button
                           className="btn-primary"
-                          disabled={busyId !== null || row.department !== "PHARMACY"}
+                          disabled={busyId !== null}
                           onClick={() => apply(row)}
-                          title={row.department !== "PHARMACY" ? "Automated write-back is currently enabled for Pharmacy only" : ""}
                         >
                           {busyId === row.id ? "Working…" : "Apply to Care"}
                         </button>
