@@ -91,10 +91,7 @@ Care source: `CARE.ORG_INS_PROCEDURE`
 Logical key: `OI_PROC_SEQ_NO`  
 Category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
 
-Radiology shares this Care table with many other service departments. Do not classify every `OI_PROC_GRP_CD` as Radiology. Run `sql/04_discover_org_ins_procedure_scope.sql` and configure the verified scope using:
-
-- `RADIOLOGY_PROC_DEPT_VALUES` — comma-separated Care department values; and/or
-- `RADIOLOGY_GROUP_CODES` — comma-separated group codes when an additional group restriction is required.
+Radiology scope is confirmed as `OI_PROC_DEPT='RAD'`. Its current Care groups include Radiology Administration, Dental Radiology, CT Scan, Mammography, MRI, Nuclear Medicine, X-Ray, PET CT and Ultrasound.
 
 Terminology: `SNOMED_CT` when an approved/licensed source is available.
 
@@ -249,9 +246,9 @@ Current source worklists:
   - searchable by procedure sequence, description and procedure group
 - **Radiology services** — `CARE.ORG_INS_PROCEDURE`
   - logical service key: `OI_PROC_SEQ_NO`
+  - source filter: `OI_PROC_DEPT='RAD'`
   - category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
   - repeated organization rows (`OI_CD`) are collapsed into one logical service
-  - source scope is configured only after confirming the real Radiology `OI_PROC_DEPT` and/or group codes with `sql/04_discover_org_ins_procedure_scope.sql`
   - searchable by procedure sequence, description and procedure group
 
 Worklist controls:
@@ -262,4 +259,6 @@ Worklist controls:
 - 25 / 50 / 100 rows per page;
 - Previous / Next server-side paging.
 
-Laboratory mappings use LOINC and Radiology mappings use SNOMED CT when that terminology source is available. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`. Automated Laboratory/Radiology TERM_ID write-back is intentionally not enabled yet; Pharmacy remains the only automated write-back path until service UAT is completed.
+Laboratory mappings use LOINC and Radiology mappings use SNOMED CT when that terminology source is available. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`.
+
+Run `sql/05_add_service_term_id_writeback.sql` before enabling service write-back. Unlike Pharmacy, one logical service can have many physical `ORG_INS_PROCEDURE` rows because of `OI_CD`. Apply-to-Care therefore updates every row matching the same `OI_PROC_DEPT + OI_PROC_SEQ_NO`, rejects conflicting existing TERM_ID values, and commits the Care update plus workflow transition to `APPLIED` in one transaction.
