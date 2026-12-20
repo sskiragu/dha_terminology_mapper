@@ -478,13 +478,13 @@ export async function terminologyGroups({ system }) {
     const r = await connection.execute(
       `SELECT
          NVL(BROWSE_GROUP_CODE, 'UNGROUPED') AS "code",
-         NVL(MAX(BROWSE_GROUP_NAME), NVL(BROWSE_GROUP_CODE, 'Ungrouped')) AS "label",
+         NVL(MAX(BROWSE_GROUP_NAME), MAX(NVL(BROWSE_GROUP_CODE, 'Ungrouped'))) AS "label",
          COUNT(*) AS "count",
          SUM(CASE WHEN ACTIVE_FLAG = 'Y' THEN 1 ELSE 0 END) AS "active"
        FROM CARE.DHA_TERM_CONCEPT
        WHERE SOURCE_SYSTEM = :system
        GROUP BY NVL(BROWSE_GROUP_CODE, 'UNGROUPED')
-       ORDER BY NVL(MAX(BROWSE_GROUP_NAME), NVL(BROWSE_GROUP_CODE, 'Ungrouped'))`,
+       ORDER BY NVL(MAX(BROWSE_GROUP_NAME), MAX(NVL(BROWSE_GROUP_CODE, 'Ungrouped')))`,
       { system: normalized },
       { outFormat: oracledb.OUT_FORMAT_OBJECT }
     );
