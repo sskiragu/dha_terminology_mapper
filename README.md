@@ -262,3 +262,24 @@ Worklist controls:
 Laboratory mappings use LOINC and Radiology mappings use SNOMED CT when that terminology source is available. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`.
 
 Run `sql/05_add_service_term_id_writeback.sql` before enabling service write-back. Unlike Pharmacy, one logical service can have many physical `ORG_INS_PROCEDURE` rows because of `OI_CD`. Apply-to-Care therefore updates every row matching the same `OI_PROC_DEPT + OI_PROC_SEQ_NO`, rejects conflicting existing TERM_ID values, and commits the Care update plus workflow transition to `APPLIED` in one transaction.
+
+
+## SNOMED CT UAT/demo import
+
+The terminology importer supports a dedicated `SNOMED CT only` scope using:
+
+`Terminologies/snomed-ct/concepts.jsonl`
+
+Expected source fields:
+- `source = SNOMED_CT`
+- `concept_class = SNOMED_CT`
+- `id` = source concept identifier
+- `display_name` = display term
+- `retired` = lifecycle flag
+- `version` = source version
+
+For UAT presentations, use only the synthetic `TEST-SCT-*` package. Those identifiers are intentionally fake and must never be presented as real SNOMED CT codes or used for production clinical coding.
+
+Production SNOMED CT content must come from an approved/licensed source. The DHA standards point implementers to the Kenya National Health Terminology Service (KNHTS), while DHA FHIR implementation guides note that implementers must have the appropriate SNOMED CT licensing rights.
+
+After the demo, use `sql/06_cleanup_snomed_test_demo.sql` to remove synthetic test concepts once no workflows reference them.
