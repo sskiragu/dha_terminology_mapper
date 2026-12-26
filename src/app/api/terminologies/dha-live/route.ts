@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 import { lookupOracleTerminologyCodes } from "@/lib/reporting";
+import { KPS_RADIOLOGY_CODE_SET } from "@/lib/kpsRadiology";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ function failure(error: string, status = 502) {
   });
 }
 
-// Deliberately read-only: only verified DHA LOINC/HPT sources may be searched.
+// Deliberately read-only: approved DHA LOINC/HPT and KPS imaging-Loinc scopes only.
 // No changes to local Oracle terminology, mapping or approval records.
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
@@ -32,15 +33,21 @@ export async function GET(req: NextRequest) {
   }
 
   const system = (req.nextUrl.searchParams.get("system") || "LOINC").toUpperCase();
-  if (system !== "LOINC" && system !== "HPT") {
-    return failure("Only LOINC and HPT live search are supported.", 400);
+  if (system !== "LOINC" && system !== "HPT" && system !== "RADIOLOGY") {
+    return failure("Only LOINC, HPT and KPS Radiology live search are supported.", 400);
   }
+  const oracleSystem: "LOINC" | "HPT" = system === "HPT" ? "HPT" : "LOINC";
   const source = system === "HPT"
     ? { owner: "MOH-PPB", code: "HPT" }
     : { owner: "Regenstrief", code: "LOINC" };
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   if (q.length < 2 || q.length > 100) {
     return failure("Search must contain 2 to 100 characters.", 400);
+  }
+  // Radiology is specifically the 25-code KPS imaging study ValueSet, not
+  // arbitrary LOINC, synthetic SNOMED CT, or SHA intervention billing codes.
+  if (system === "RADIOLOGY" && !KPS_RADIOLOGY_CODE_SET.has(q)) {
+    return failure("Select a valid imaging-study code from the DHA KPS Radiology ValueSet.", 400);
   }
 
   const clientId = process.env.DHA_TS_CLIENT_ID;
@@ -99,14 +106,20 @@ export async function GET(req: NextRequest) {
       .filter((v): v is Record<string, unknown> => v !== null && typeof v === "object")
       .filter(v => typeof v.code === "string" && typeof v.display === "string" &&
         typeof v.system === "string")
-      .map(v => ({ system: String(v.system), code: String(v.code), display: String(v.display) }));
+      .map(v => ({ system: String(v.system), code: String(v.code), display: String(v.display) }))
+      // DHA's search can return nearby concepts; KPS Radiology must be exact.
+      .filter(v => system !== "RADIOLOGY" || (
+        v.code === q &&
+        KPS_RADIOLOGY_CODE_SET.has(v.code) &&
+        /\/orgs\/Regenstrief\/sources\/LOINC\/?$/.test(v.system)
+      ));
 
     // Only an exact code within the same source system can resolve to a local TERM_ID.
     // Do not silently classify results as NOT FOUND if Oracle is unavailable.
     let localMatches: Array<{ code: string; termId: number; display: string }>;
     try {
       const local = results.length
-        ? await lookupOracleTerminologyCodes(system, [...new Set(results.map(x => x.code))])
+        ? await lookupOracleTerminologyCodes(oracleSystem, [...new Set(results.map(x => x.code))])
         : { matches: [] };
       localMatches = local.matches;
       if (!Array.isArray(localMatches)) throw new Error("Invalid Oracle lookup response");
@@ -147,7 +160,8 @@ export async function GET(req: NextRequest) {
         returned: reconciled.length,
         readOnly: true,
         system,
-        source: `DHA UAT / ${source.owner} / ${source.code}`,
+        source: `DHA UAT / ${source.owner} / ${source.code}` +
+          (system === "RADIOLOGY" ? " / KPS Radiology v0.1.0" : ""),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
