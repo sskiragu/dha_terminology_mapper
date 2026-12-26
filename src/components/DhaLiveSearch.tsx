@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { useState, type FormEvent } from "react";
 
 type LiveConcept = { system: string; code: string; display: string };
 
@@ -45,7 +45,7 @@ export default function DhaLiveSearch() {
       <h2 className="section-title mt-2">DHA Live Search — LOINC</h2>
       <p className="text-sm text-slate-600 mt-2">
         Read-only concepts from DHA Terminology Service (Regenstrief / LOINC).
-        These results are not yet imported into Oracle and have no local TERM_ID.
+        These are external API results without a verified local TERM_ID; some codes may already exist in Oracle.
         Mapping and departmental approvals continue to use the Local Terminology catalogue above.
       </p>
 
