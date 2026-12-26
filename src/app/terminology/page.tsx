@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import TerminologyBrowser from "@/components/TerminologyBrowser";
+import DhaLiveSearch from "@/components/DhaLiveSearch";
 import { requireSession } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 
@@ -20,6 +21,7 @@ export default async function Page() {
       }}
     >
       <TerminologyBrowser />
+      {process.env.DHA_TS_ENABLED === "true" && <DhaLiveSearch />}
     </AppShell>
   );
 }
