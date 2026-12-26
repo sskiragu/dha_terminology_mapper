@@ -2,10 +2,17 @@
 
 import { useState, type FormEvent } from "react";
 
-type LiveConcept = { system: string; code: string; display: string };
+type LiveConcept = {
+  system: string;
+  code: string;
+  display: string;
+  termId: number | null;
+  matchStatus: "MATCHED" | "NOT_IN_ORACLE" | "DUPLICATE_LOCAL";
+  localDisplay: string | null;
+};
 
-// Live DHA concepts intentionally have no local TERM_ID and cannot be mapped here.
-// A separate controlled import/reconciliation will assign or match stable local IDs.
+// Live DHA results are reconciled read-only to existing Oracle concept codes.
+// This screen does not create mappings, import concepts, or write to Oracle.
 export default function DhaLiveSearch() {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<LiveConcept[]>([]);
@@ -45,8 +52,8 @@ export default function DhaLiveSearch() {
       <h2 className="section-title mt-2">DHA Live Search — LOINC</h2>
       <p className="text-sm text-slate-600 mt-2">
         Read-only concepts from DHA Terminology Service (Regenstrief / LOINC).
-        These are external API results without a verified local TERM_ID; some codes may already exist in Oracle.
-        Mapping and departmental approvals continue to use the Local Terminology catalogue above.
+        The existing local TERM_ID is shown when the exact LOINC code is found in Oracle.
+        Search results are read-only; mappings and departmental approvals continue in the Local Terminology catalogue above.
       </p>
 
       <form className="flex flex-col sm:flex-row gap-2 mt-4" onSubmit={handleSearch}>
@@ -66,21 +73,60 @@ export default function DhaLiveSearch() {
       {error && <div role="alert" className="notice mt-3">{error}</div>}
       {searched && (
         <p className="text-xs text-slate-500 mt-3">
-          {rows.length} results returned (first page, maximum 10). Source: DHA UAT.
+          {rows.length} results returned (first page, maximum 10).{" "}
+          <b className="text-emerald-700">{rows.filter(r => r.matchStatus === "MATCHED").length} matched</b>
+          {" · "}
+          <b>{rows.filter(r => r.matchStatus === "NOT_IN_ORACLE").length} not in Oracle</b>
+          {rows.some(r => r.matchStatus === "DUPLICATE_LOCAL") && (
+            <>{" · "}<b className="text-amber-700">{rows.filter(r => r.matchStatus === "DUPLICATE_LOCAL").length} duplicate local codes</b></>
+          )}
+          {" · "}Source: DHA UAT.
         </p>
       )}
 
       {rows.length > 0 && (
         <div className="overflow-x-auto mt-3">
-          <table className="data-table min-w-[600px]">
+          <table className="data-table min-w-[850px]">
             <thead>
-              <tr><th>LOINC code</th><th>Description</th><th>Source</th></tr>
+              <tr><th>LOINC code</th><th>Description</th><th>Oracle TERM_ID</th><th>Match status</th><th>Source</th></tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={`${r.system}:${r.code}:${i}`}>
                   <td className="font-medium">{r.code}</td>
-                  <td>{r.display}</td>
+                  <td>
+                    {r.display}
+                    {r.localDisplay && r.localDisplay !== r.display && (
+                      <div className="text-xs text-amber-700 mt-1">
+                        Oracle description: {r.localDisplay}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    {r.termId !== null
+                      ? <span className="code-chip">{r.termId}</span>
+                      : <span className="text-slate-400">—</span>}
+                  </td>
+                  <td>
+                    {r.matchStatus === "MATCHED" ? (
+                      <span className="status-pill bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
+                        MATCHED
+                      </span>
+                    ) : r.matchStatus === "DUPLICATE_LOCAL" ? (
+                      <span className="status-pill bg-amber-50 text-amber-700 ring-1 ring-amber-200">
+                        MULTIPLE LOCAL IDs
+                      </span>
+                    ) : (
+                      <>
+                        <span className="status-pill bg-slate-100 text-slate-600 ring-1 ring-slate-200">
+                          NOT IN ORACLE
+                        </span>
+                        {r.code.startsWith("LP") && (
+                          <div className="text-xs text-amber-700 mt-1">LOINC Part — not an orderable observation code</div>
+                        )}
+                      </>
+                    )}
+                  </td>
                   <td className="text-xs text-slate-500 break-all">{r.system}</td>
                 </tr>
               ))}
@@ -92,7 +138,7 @@ export default function DhaLiveSearch() {
         <p className="text-sm text-slate-500 mt-4">No results for this search.</p>
       )}
       <p className="text-xs text-amber-700 mt-4">
-        UAT validation only — no Save, Create Mapping, Approval, or Oracle write-back action is available here.
+        UAT validation only. Matches are based on exact LOINC codes, not clinical equivalence. No Save, Create Mapping, Approval, or Oracle write-back action is available here.
       </p>
     </section>
   );
