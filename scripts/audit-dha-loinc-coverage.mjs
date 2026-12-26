@@ -132,6 +132,10 @@ async function main() {
       headers: { "x-internal-token": internalToken, Accept: "application/json" },
     });
     if (!Array.isArray(response.matches)) throw new Error("Oracle lookup response had no matches.");
+    if (response.matches.some(entry => !Object.hasOwn(entry, "activeFlag") ||
+        !Object.hasOwn(entry, "retiredFlag") || !Object.hasOwn(entry, "versionNo"))) {
+      throw new Error("Reporting service needs restarting to load the updated read-only lookup fields.");
+    }
     for (const entry of response.matches) {
       const bucket = localByCode.get(entry.code) || [];
       bucket.push(entry);
