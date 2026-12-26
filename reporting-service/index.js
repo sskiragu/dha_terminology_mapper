@@ -5,6 +5,7 @@ import { getSourceRecords, getSourceCategories } from "./source-records.js";
 import {
   searchTerminology,
   lookupLoincCodes,
+  lookupTerminologyCodes,
   browseTerminology,
   terminologyGroups,
   terminologySummary,
@@ -77,7 +78,13 @@ app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
   }));
 }));
 
-// Internal, token-protected and read-only; used only by the authenticated Next.js route.
+// Token-protected read-only exact-code lookup, restricted to LOINC and HPT.
+app.get("/terminologies/lookup-codes", auth, asyncRoute(async (req, res) => {
+  const codes = String(req.query.codes || "").split(",").map(x => x.trim()).filter(Boolean);
+  res.json(await lookupTerminologyCodes({ system: req.query.system, codes }));
+}));
+
+// Existing endpoint retained for LOINC audit compatibility.
 app.get("/terminologies/lookup-loinc-codes", auth, asyncRoute(async (req, res) => {
   const codes = String(req.query.codes || "").split(",").map(x => x.trim()).filter(Boolean);
   res.json(await lookupLoincCodes(codes));
