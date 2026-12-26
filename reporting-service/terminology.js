@@ -863,3 +863,37 @@ export async function importTerminologyPackage({
     importRunning = false;
   }
 }
+
+
+// Read-only, exact-code lookup used to reconcile DHA live LOINC search results.
+// Does not import concepts, change TERM_ID or update any Care2000 tables.
+export async function lookupLoincCodes(codes) {
+  if (!Array.isArray(codes)) throw httpError(400, "Codes must be an array.");
+  const unique = [...new Set(codes.map(v => String(v).trim()))];
+  if (unique.length < 1 || unique.length > 25 ||
+      unique.some(code => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(code))) {
+    throw httpError(400, "Provide 1 to 25 valid terminology codes.");
+  }
+
+  const binds = {};
+  const placeholders = unique.map((code, i) => {
+    binds[`c${i}`] = code;
+    return `:c${i}`;
+  });
+
+  return withDhaConnection(async connection => {
+    const result = await connection.execute(
+      `SELECT SOURCE_CONCEPT_ID AS "code",
+              TERM_ID AS "termId",
+              CONCEPT_NAME AS "display"
+         FROM CARE.DHA_TERM_CONCEPT
+        WHERE SOURCE_SYSTEM = 'LOINC'
+          AND SOURCE_CONCEPT_ID IN (${placeholders.join(", ")})
+        ORDER BY SOURCE_CONCEPT_ID, TERM_ID`,
+      binds,
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    // Return *all* matches so a duplicate local source code cannot be hidden.
+    return { matches: result.rows || [] };
+  });
+}
