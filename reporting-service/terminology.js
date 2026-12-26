@@ -885,7 +885,10 @@ export async function lookupLoincCodes(codes) {
     const result = await connection.execute(
       `SELECT SOURCE_CONCEPT_ID AS "code",
               TERM_ID AS "termId",
-              CONCEPT_NAME AS "display"
+              CONCEPT_NAME AS "display",
+              ACTIVE_FLAG AS "activeFlag",
+              RETIRED_FLAG AS "retiredFlag",
+              VERSION_NO AS "versionNo"
          FROM CARE.DHA_TERM_CONCEPT
         WHERE SOURCE_SYSTEM = 'LOINC'
           AND SOURCE_CONCEPT_ID IN (${placeholders.join(", ")})
