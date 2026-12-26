@@ -14,6 +14,7 @@ type LiveConcept = {
 // Live DHA results are reconciled read-only to existing Oracle concept codes.
 // This screen does not create mappings, import concepts, or write to Oracle.
 export default function DhaLiveSearch() {
+  const [system, setSystem] = useState<"LOINC" | "HPT">("LOINC");
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<LiveConcept[]>([]);
   const [busy, setBusy] = useState(false);
@@ -32,7 +33,7 @@ export default function DhaLiveSearch() {
     setSearched(false);
     setRows([]);
     try {
-      const res = await fetch(`/api/terminologies/dha-live?q=${encodeURIComponent(q)}`, {
+      const res = await fetch(`/api/terminologies/dha-live?system=${system}&q=${encodeURIComponent(q)}`, {
         cache: "no-store",
       });
       const json = await res.json();
@@ -49,18 +50,34 @@ export default function DhaLiveSearch() {
   return (
     <section className="card p-5 mt-5">
       <div className="eyebrow">External catalogue · DHA UAT</div>
-      <h2 className="section-title mt-2">DHA Live Search — LOINC</h2>
+      <h2 className="section-title mt-2">DHA Live Search — {system}</h2>
       <p className="text-sm text-slate-600 mt-2">
-        Read-only concepts from DHA Terminology Service (Regenstrief / LOINC).
-        The existing local TERM_ID is shown when the exact LOINC code is found in Oracle.
+        Read-only concepts from DHA Terminology Service
+        ({system === "HPT" ? "MOH-PPB / HPT" : "Regenstrief / LOINC"}).
+        The existing local TERM_ID is shown only when the exact source code is found under the same terminology system in Oracle.
         Search results are read-only; mappings and departmental approvals continue in the Local Terminology catalogue above.
       </p>
 
       <form className="flex flex-col sm:flex-row gap-2 mt-4" onSubmit={handleSearch}>
+        <select
+          className="input sm:w-52"
+          aria-label="DHA terminology source"
+          value={system}
+          disabled={busy}
+          onChange={e => {
+            setSystem(e.target.value as "LOINC" | "HPT");
+            setRows([]);
+            setSearched(false);
+            setError("");
+          }}
+        >
+          <option value="LOINC">Laboratory (LOINC)</option>
+          <option value="HPT">Pharmacy (HPT)</option>
+        </select>
         <input
           className="input flex-1"
-          aria-label="Search DHA LOINC concepts"
-          placeholder="Search DHA code or name (e.g. glucose)"
+          aria-label={`Search DHA ${system} concepts`}
+          placeholder={system === "HPT" ? "Search HPT (e.g. paracetamol)" : "Search LOINC (e.g. glucose)"}
           maxLength={100}
           value={query}
           onChange={e => setQuery(e.target.value)}
@@ -80,7 +97,7 @@ export default function DhaLiveSearch() {
           {rows.some(r => r.matchStatus === "DUPLICATE_LOCAL") && (
             <>{" · "}<b className="text-amber-700">{rows.filter(r => r.matchStatus === "DUPLICATE_LOCAL").length} duplicate local codes</b></>
           )}
-          {" · "}Source: DHA UAT.
+          {" · "}Source: DHA UAT / {system === "HPT" ? "MOH-PPB / HPT" : "Regenstrief / LOINC"}.
         </p>
       )}
 
@@ -88,7 +105,7 @@ export default function DhaLiveSearch() {
         <div className="overflow-x-auto mt-3">
           <table className="data-table min-w-[850px]">
             <thead>
-              <tr><th>LOINC code</th><th>Description</th><th>Oracle TERM_ID</th><th>Match status</th><th>Source</th></tr>
+              <tr><th>{system} code</th><th>Description</th><th>Oracle TERM_ID</th><th>Match status</th><th>Source</th></tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
