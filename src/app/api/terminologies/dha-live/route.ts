@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
-import { lookupOracleLoincCodes } from "@/lib/reporting";
+import { lookupOracleTerminologyCodes } from "@/lib/reporting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,8 +20,8 @@ function failure(error: string, status = 502) {
   });
 }
 
-// Deliberately read-only. It queries (but never writes to) the local Oracle catalogue.
-// Only the validated Regenstrief / LOINC source is enabled for this first UAT stage.
+// Deliberately read-only: only verified DHA LOINC/HPT sources may be searched.
+// No changes to local Oracle terminology, mapping or approval records.
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
   if (!user) return failure("Unauthorized", 401);
@@ -31,6 +31,13 @@ export async function GET(req: NextRequest) {
     return failure("DHA live terminology search is disabled.", 404);
   }
 
+  const system = (req.nextUrl.searchParams.get("system") || "LOINC").toUpperCase();
+  if (system !== "LOINC" && system !== "HPT") {
+    return failure("Only LOINC and HPT live search are supported.", 400);
+  }
+  const source = system === "HPT"
+    ? { owner: "MOH-PPB", code: "HPT" }
+    : { owner: "Regenstrief", code: "LOINC" };
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   if (q.length < 2 || q.length > 100) {
     return failure("Search must contain 2 to 100 characters.", 400);
@@ -68,8 +75,8 @@ export async function GET(req: NextRequest) {
     }
 
     const url = new URL("clinical/concepts", base);
-    url.searchParams.set("owner", "Regenstrief");
-    url.searchParams.set("source", "LOINC");
+    url.searchParams.set("owner", source.owner);
+    url.searchParams.set("source", source.code);
     url.searchParams.set("search", q);
     url.searchParams.set("limit", "10");
     url.searchParams.set("offset", "0");
@@ -94,12 +101,12 @@ export async function GET(req: NextRequest) {
         typeof v.system === "string")
       .map(v => ({ system: String(v.system), code: String(v.code), display: String(v.display) }));
 
-    // Only exact LOINC source-code matches may be linked to a local TERM_ID.
+    // Only an exact code within the same source system can resolve to a local TERM_ID.
     // Do not silently classify results as NOT FOUND if Oracle is unavailable.
     let localMatches: Array<{ code: string; termId: number; display: string }>;
     try {
       const local = results.length
-        ? await lookupOracleLoincCodes([...new Set(results.map(x => x.code))])
+        ? await lookupOracleTerminologyCodes(system, [...new Set(results.map(x => x.code))])
         : { matches: [] };
       localMatches = local.matches;
       if (!Array.isArray(localMatches)) throw new Error("Invalid Oracle lookup response");
@@ -135,7 +142,13 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { results: reconciled, returned: reconciled.length, readOnly: true, source: "DHA UAT / Regenstrief / LOINC" },
+      {
+        results: reconciled,
+        returned: reconciled.length,
+        readOnly: true,
+        system,
+        source: `DHA UAT / ${source.owner} / ${source.code}`,
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch {
