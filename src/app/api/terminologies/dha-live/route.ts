@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
+import { lookupOracleLoincCodes } from "@/lib/reporting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type DhaConcept = { system: string; code: string; display: string };
+type MatchedConcept = DhaConcept & {
+  termId: number | null;
+  matchStatus: "MATCHED" | "NOT_IN_ORACLE" | "DUPLICATE_LOCAL";
+  localDisplay: string | null;
+};
 
 function failure(error: string, status = 502) {
   return NextResponse.json({ error }, {
@@ -14,7 +20,7 @@ function failure(error: string, status = 502) {
   });
 }
 
-// Deliberately read-only. This route never accesses the Care2000 or mapper databases.
+// Deliberately read-only. It queries (but never writes to) the local Oracle catalogue.
 // Only the validated Regenstrief / LOINC source is enabled for this first UAT stage.
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
@@ -88,8 +94,48 @@ export async function GET(req: NextRequest) {
         typeof v.system === "string")
       .map(v => ({ system: String(v.system), code: String(v.code), display: String(v.display) }));
 
+    // Only exact LOINC source-code matches may be linked to a local TERM_ID.
+    // Do not silently classify results as NOT FOUND if Oracle is unavailable.
+    let localMatches: Array<{ code: string; termId: number; display: string }>;
+    try {
+      const local = results.length
+        ? await lookupOracleLoincCodes([...new Set(results.map(x => x.code))])
+        : { matches: [] };
+      localMatches = local.matches;
+      if (!Array.isArray(localMatches)) throw new Error("Invalid Oracle lookup response");
+    } catch {
+      return failure(
+        "DHA search passed, but local Oracle matching is unavailable. Restart or check the reporting service."
+      );
+    }
+
+    const byCode = new Map<string, Array<{ termId: number; display: string }>>();
+    for (const local of localMatches) {
+      if (typeof local.code !== "string" || !Number.isSafeInteger(local.termId)) continue;
+      const entries = byCode.get(local.code) || [];
+      entries.push({ termId: local.termId, display: local.display });
+      byCode.set(local.code, entries);
+    }
+
+    const reconciled: MatchedConcept[] = results.map(concept => {
+      const matches = byCode.get(concept.code) || [];
+      const uniqueTermIds = [...new Set(matches.map(x => x.termId))];
+      if (uniqueTermIds.length > 1) {
+        return { ...concept, termId: null, matchStatus: "DUPLICATE_LOCAL", localDisplay: null };
+      }
+      if (uniqueTermIds.length === 1) {
+        return {
+          ...concept,
+          termId: uniqueTermIds[0],
+          matchStatus: "MATCHED",
+          localDisplay: matches[0].display,
+        };
+      }
+      return { ...concept, termId: null, matchStatus: "NOT_IN_ORACLE", localDisplay: null };
+    });
+
     return NextResponse.json(
-      { results, returned: results.length, readOnly: true, source: "DHA UAT / Regenstrief / LOINC" },
+      { results: reconciled, returned: reconciled.length, readOnly: true, source: "DHA UAT / Regenstrief / LOINC" },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch {
