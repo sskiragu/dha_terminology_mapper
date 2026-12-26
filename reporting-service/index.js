@@ -4,6 +4,7 @@ import { initOraclePools, poolState } from "./oracle.js";
 import { getSourceRecords, getSourceCategories } from "./source-records.js";
 import {
   searchTerminology,
+  lookupLoincCodes,
   browseTerminology,
   terminologyGroups,
   terminologySummary,
@@ -74,6 +75,12 @@ app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
     includeInactive: String(req.query.includeInactive || "false") === "true",
     limit: req.query.limit,
   }));
+}));
+
+// Internal, token-protected and read-only; used only by the authenticated Next.js route.
+app.get("/terminologies/lookup-loinc-codes", auth, asyncRoute(async (req, res) => {
+  const codes = String(req.query.codes || "").split(",").map(x => x.trim()).filter(Boolean);
+  res.json(await lookupLoincCodes(codes));
 }));
 
 app.get("/terminologies/browse", auth, asyncRoute(async (req, res) => {
