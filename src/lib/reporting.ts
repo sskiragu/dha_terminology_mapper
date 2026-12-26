@@ -138,6 +138,19 @@ export async function searchTerminology(params: {
 }
 
 
+// Exact-match read-only reconciliation against Oracle's CARE.DHA_TERM_CONCEPT.
+export async function lookupOracleLoincCodes(codes: string[]) {
+  if (!Array.isArray(codes) || codes.length < 1 || codes.length > 25) {
+    throw new Error("A batch of 1 to 25 LOINC codes is required.");
+  }
+  const { base } = config();
+  const url = new URL("/terminologies/lookup-loinc-codes", base);
+  url.searchParams.set("codes", codes.join(","));
+  return internalFetch<{ matches: Array<{ code: string; termId: number; display: string }> }>(
+    url.pathname + url.search
+  );
+}
+
 export type TerminologyBrowseRecord = TerminologyConcept & {
   groupCode?: string | null;
   groupName?: string | null;
