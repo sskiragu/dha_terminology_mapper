@@ -9,13 +9,18 @@ function option(flag, fallback) {
   return i < 0 ? fallback : (process.argv[i + 1] || "");
 }
 
-const pages = Number(option("--pages", "5"));
-const pageSize = Number(option("--page-size", "20"));
 const search = option("--search", "").trim();
+const pages = Number(option("--pages", search ? "5" : "1"));
+const pageSize = Number(option("--page-size", "20"));
 if (!Number.isInteger(pages) || pages < 1 || pages > 5 ||
     !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 20 ||
     search.length > 100) {
   console.error("Usage: --pages 1..5 --page-size 1..20 [--search glucose]");
+  process.exit(2);
+}
+if (!search && pages > 1) {
+  console.error("DHA UAT ignored offset for an unfiltered LOINC search in testing.");
+  console.error("Unfiltered audit is limited to page 1. Supply --search for multi-page auditing.");
   process.exit(2);
 }
 
@@ -63,7 +68,7 @@ async function main() {
   console.log("DHA LOINC read-only sample coverage audit");
   console.log("========================================");
   console.log("Sample cap:", pages * pageSize, "concepts");
-  console.log("Search:", search || "(none; first available source concepts)");
+  console.log("Search:", search || "(none; first page only, pagination unreliable)");
   console.log("Owner/source: Regenstrief / LOINC");
 
   const auth = await request(new URL("tenants/token", dhaBase), {
@@ -106,8 +111,8 @@ async function main() {
       collected.push({ system: item.system, code: item.code, display: item.display });
     }
     console.log("DHA page", page + 1, "received:", pageItems.length, "new:", novel);
-    if (page > 0 && pageItems.length && novel === 0) {
-      throw new Error("DHA pagination returned no new concepts. Audit stopped to avoid misleading coverage results.");
+    if (page > 0 && pageItems.length && novel !== pageItems.length) {
+      throw new Error("DHA pagination returned overlapping concepts. Audit stopped to avoid misleading coverage results.");
     }
     if (pageItems.length < pageSize) {
       reachedEnd = true;
