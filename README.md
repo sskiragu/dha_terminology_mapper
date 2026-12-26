@@ -79,27 +79,58 @@ Care source: `QUEST.PR_PRODUCT`
 Terminology: `HPT`
 
 ### Laboratory
-Care source: configure the confirmed Lab master SQL in:
-`reporting-service/sql/laboratory.sql`
+Care source: `CARE.ORG_INS_PROCEDURE`  
+Logical key: `OI_PROC_SEQ_NO`  
+Scope: `OI_PROC_DEPT='LAB'`  
+Category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
 
 Terminology: `LOINC`
 
 ### Radiology
-Care source: configure the confirmed Radiology master SQL in:
-`reporting-service/sql/radiology.sql`
+Care source: `CARE.ORG_INS_PROCEDURE`  
+Logical key: `OI_PROC_SEQ_NO`  
+Category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
+
+Radiology scope is confirmed as `OI_PROC_DEPT='RAD'`. Its current Care groups include Radiology Administration, Dental Radiology, CT Scan, Mammography, MRI, Nuclear Medicine, X-Ray, PET CT and Ultrasound.
 
 Terminology: `SNOMED_CT` when an approved/licensed source is available.
 
 Workflow:
 
-`Care record → select active TERM_ID → Draft → Submit → different authorized Head approves/returns`
+`Care record → select active TERM_ID → Draft → Submit → different authorized Head approves/returns → Apply to Care → APPLIED`
 
 A reviewer cannot approve their own mapping.
 
+Before write-back, an authorized reviewer can also move an `APPROVED` mapping back to `RETURNED` with a mandatory correction reason. The mapper sees that reason on the Mapping screen. A returned mapping cannot be resubmitted unchanged: the mapper must choose a replacement TERM_ID (or deliberately re-select the reviewed concept), which changes the same workflow row back to `DRAFT`. It can then be submitted again. The revocation and correction events are written to the PostgreSQL application audit log.
+
 Approved mappings are stored in Oracle and can be:
+- applied through the permission-gated **Apply approved** queue;
 - exported from the dashboard as CSV;
-- consumed through `/api/v1/mappings` with an API key;
-- used by Sennight to populate the corresponding Care product/service `TERM_ID` field.
+- consumed through `/api/v1/mappings` with an API key.
+
+### Pharmacy Care2000 write-back
+
+Sennight confirmed the Care2000 integration column name is `TERM_ID`.
+
+Current automated write-back scope:
+- Department: Pharmacy
+- Target: `QUEST.PR_PRODUCT`
+- Key: `PR_PROD_CODE`
+- Column: `TERM_ID`
+
+Run `sql/03_add_pharmacy_term_id_writeback.sql` as SYSTEM/SYS (or an authorized DBA account) before enabling write-back.
+
+Write-back rules:
+1. Mapping must already be `APPROVED`.
+2. User must have `mapping.apply`.
+3. A user with `mapping.review` can return an approved-but-not-applied mapping for correction with a mandatory reason.
+4. If `PR_PRODUCT.TERM_ID` is null, the approved TERM_ID is written.
+5. If the same TERM_ID is already present, the operation is idempotent.
+6. If a different TERM_ID is already present, the application stops and requires manual resolution.
+7. Exactly one `PR_PRODUCT` row must be affected.
+8. The Care update and workflow transition to `APPLIED` commit in the same Oracle transaction.
+
+The approved CSV/API continue to include both `APPROVED` and `APPLIED` rows for audit/integration use.
 
 ## Oracle setup
 
@@ -135,6 +166,8 @@ Recommended split:
 1. `CARE_SOURCE_READ` — read Care2000 source tables only.
 2. `CARE_DHA_READ` — search terminology + mapping workflow.
 3. `CARE_DHA_IMPORT` — terminology/import-history write privileges only.
+
+The current UAT deployment uses `CARE` as the Oracle application account. For Pharmacy write-back, grant only column-level `UPDATE (TERM_ID)` on `QUEST.PR_PRODUCT`.
 
 Do not use `SYS`, `SYSTEM`, `CARE`, or `QUEST` credentials in application `.env` files.
 
@@ -191,3 +224,62 @@ Approved responses include:
 - approval/update timestamps
 
 `termId` is the primary stable integration identifier.
+
+
+## Care2000 worklist browsing
+
+The Mapping screen uses server-side Oracle pagination so departmental users can browse the complete Care master without loading the full dataset into the browser.
+
+Current source worklists:
+
+- **Pharmacy products** — `QUEST.PR_PRODUCT`
+  - logical key: `PR_PROD_CODE`
+  - category: `PR_PRODUCT.ST_SUB_CATG -> PR_SUB_CATEGORY.SUB_CAT_CODE`
+  - category dimension also matches `ST_CATG -> PR_CATG_CODE`
+  - searchable by product code, description and subcategory description
+  - displays existing `PR_PRODUCT.TERM_ID`
+- **Laboratory services** — `CARE.ORG_INS_PROCEDURE`
+  - logical service key: `OI_PROC_SEQ_NO`
+  - source filter: `OI_PROC_DEPT='LAB'`
+  - category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
+  - repeated organization rows (`OI_CD`) are collapsed into one logical service in the worklist
+  - searchable by procedure sequence, description and procedure group
+- **Radiology services** — `CARE.ORG_INS_PROCEDURE`
+  - logical service key: `OI_PROC_SEQ_NO`
+  - source filter: `OI_PROC_DEPT='RAD'`
+  - category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
+  - repeated organization rows (`OI_CD`) are collapsed into one logical service
+  - searchable by procedure sequence, description and procedure group
+
+Worklist controls:
+- category filter;
+- source active/inactive status;
+- mapping-state queue: Unmapped, Draft, Submitted, Approved, Returned, Applied;
+- debounced quick search;
+- 25 / 50 / 100 rows per page;
+- Previous / Next server-side paging.
+
+Laboratory mappings use LOINC and Radiology mappings use SNOMED CT when that terminology source is available. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`.
+
+Run `sql/05_add_service_term_id_writeback.sql` before enabling service write-back. Unlike Pharmacy, one logical service can have many physical `ORG_INS_PROCEDURE` rows because of `OI_CD`. Apply-to-Care therefore updates every row matching the same `OI_PROC_DEPT + OI_PROC_SEQ_NO`, rejects conflicting existing TERM_ID values, and commits the Care update plus workflow transition to `APPLIED` in one transaction.
+
+
+## SNOMED CT UAT/demo import
+
+The terminology importer supports a dedicated `SNOMED CT only` scope using:
+
+`Terminologies/snomed-ct/concepts.jsonl`
+
+Expected source fields:
+- `source = SNOMED_CT`
+- `concept_class = SNOMED_CT`
+- `id` = source concept identifier
+- `display_name` = display term
+- `retired` = lifecycle flag
+- `version` = source version
+
+For UAT presentations, use only the synthetic `TEST-SCT-*` package. Those identifiers are intentionally fake and must never be presented as real SNOMED CT codes or used for production clinical coding.
+
+Production SNOMED CT content must come from an approved/licensed source. The DHA standards point implementers to the Kenya National Health Terminology Service (KNHTS), while DHA FHIR implementation guides note that implementers must have the appropriate SNOMED CT licensing rights.
+
+After the demo, use `sql/06_cleanup_snomed_test_demo.sql` to remove synthetic test concepts once no workflows reference them.

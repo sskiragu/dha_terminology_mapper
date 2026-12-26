@@ -64,6 +64,10 @@ Set:
 - separate import account
 - `INTERNAL_TOKEN` equal to the main app's `REPORTING_SERVICE_TOKEN`
 - exactly the same `TERMINOLOGY_IMPORT_DIR`
+Laboratory is fixed to `CARE.ORG_INS_PROCEDURE.OI_PROC_DEPT='LAB'`.
+Radiology is fixed to `CARE.ORG_INS_PROCEDURE.OI_PROC_DEPT='RAD'`.
+
+Before Laboratory/Radiology Apply-to-Care UAT, run `sql\05_add_service_term_id_writeback.sql` on the target Care database.
 
 Keep `HOST=127.0.0.1`.
 

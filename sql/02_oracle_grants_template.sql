@@ -20,3 +20,9 @@ GRANT SELECT, INSERT, UPDATE ON CARE.DHA_TERM_IMPORT_BATCH TO CARE_DHA_IMPORT;
 
 -- No direct sequence grants are needed because CARE-owned triggers allocate the IDs.
 -- Do not grant DBA or UNLIMITED TABLESPACE to dashboard service accounts.
+
+
+
+-- After QUEST.PR_PRODUCT.TERM_ID is created, the DHA application account needs
+-- column-level write access for approved Pharmacy mappings only.
+GRANT UPDATE (TERM_ID) ON QUEST.PR_PRODUCT TO CARE_DHA_READ;

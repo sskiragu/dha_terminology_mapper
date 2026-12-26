@@ -1,9 +1,13 @@
 import "dotenv/config";
 import express from "express";
 import { initOraclePools, poolState } from "./oracle.js";
-import { getSourceRecords } from "./source-records.js";
+import { getSourceRecords, getSourceCategories } from "./source-records.js";
 import {
   searchTerminology,
+  lookupLoincCodes,
+  lookupTerminologyCodes,
+  browseTerminology,
+  terminologyGroups,
   terminologySummary,
   importHistory,
   importTerminologyPackage,
@@ -14,6 +18,9 @@ import {
   createMapping,
   submitMapping,
   reviewMapping,
+  applyMapping,
+  revokeApproval,
+  correctReturnedMapping,
 } from "./mappings.js";
 
 const app = express();
@@ -42,11 +49,24 @@ app.get("/records", auth, asyncRoute(async (req, res) => {
   const department = String(req.query.department || "").toUpperCase();
   const q = String(req.query.q || "");
   const activity = String(req.query.activity || "ALL").toUpperCase();
-  const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
+  const category = String(req.query.category || "");
+  const mappingState = String(req.query.mappingState || "").toUpperCase();
+  const page = Math.max(1, Number(req.query.page || 1));
+  const pageSize = [25, 50, 100].includes(Number(req.query.pageSize))
+    ? Number(req.query.pageSize)
+    : 50;
   if (!["PHARMACY", "LABORATORY", "RADIOLOGY"].includes(department)) {
     return res.status(400).json({ error: "Invalid department" });
   }
-  res.json(await getSourceRecords({ department, q, activity, limit }));
+  res.json(await getSourceRecords({ department, q, activity, category, mappingState, page, pageSize }));
+}));
+
+app.get("/record-categories", auth, asyncRoute(async (req, res) => {
+  const department = String(req.query.department || "").toUpperCase();
+  if (!["PHARMACY", "LABORATORY", "RADIOLOGY"].includes(department)) {
+    return res.status(400).json({ error: "Invalid department" });
+  }
+  res.json(await getSourceCategories({ department }));
 }));
 
 app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
@@ -56,6 +76,33 @@ app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
     includeInactive: String(req.query.includeInactive || "false") === "true",
     limit: req.query.limit,
   }));
+}));
+
+// Token-protected read-only exact-code lookup, restricted to LOINC and HPT.
+app.get("/terminologies/lookup-codes", auth, asyncRoute(async (req, res) => {
+  const codes = String(req.query.codes || "").split(",").map(x => x.trim()).filter(Boolean);
+  res.json(await lookupTerminologyCodes({ system: req.query.system, codes }));
+}));
+
+// Existing endpoint retained for LOINC audit compatibility.
+app.get("/terminologies/lookup-loinc-codes", auth, asyncRoute(async (req, res) => {
+  const codes = String(req.query.codes || "").split(",").map(x => x.trim()).filter(Boolean);
+  res.json(await lookupLoincCodes(codes));
+}));
+
+app.get("/terminologies/browse", auth, asyncRoute(async (req, res) => {
+  res.json(await browseTerminology({
+    system: req.query.system,
+    q: req.query.q,
+    group: req.query.group,
+    status: req.query.status,
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+  }));
+}));
+
+app.get("/terminologies/groups", auth, asyncRoute(async (req, res) => {
+  res.json(await terminologyGroups({ system: req.query.system }));
 }));
 
 app.get("/terminologies/summary", auth, asyncRoute(async (_req, res) => {
@@ -101,6 +148,29 @@ app.post("/mappings/:id/review", auth, asyncRoute(async (req, res) => {
     id: req.params.id,
     decision: req.body.decision,
     comment: req.body.comment,
+    actor: req.body.actor,
+  }));
+}));
+
+app.post("/mappings/:id/apply", auth, asyncRoute(async (req, res) => {
+  res.json(await applyMapping({
+    id: req.params.id,
+    actor: req.body.actor,
+  }));
+}));
+
+app.post("/mappings/:id/revoke-approval", auth, asyncRoute(async (req, res) => {
+  res.json(await revokeApproval({
+    id: req.params.id,
+    reason: req.body.reason,
+    actor: req.body.actor,
+  }));
+}));
+
+app.post("/mappings/:id/correct", auth, asyncRoute(async (req, res) => {
+  res.json(await correctReturnedMapping({
+    id: req.params.id,
+    termId: req.body.termId,
     actor: req.body.actor,
   }));
 }));

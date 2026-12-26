@@ -7,11 +7,11 @@ export async function GET(req: NextRequest) {
   if (!client) return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
 
   const department = req.nextUrl.searchParams.get("department")?.toUpperCase() || null;
-  const rows = await listOracleMappings({
-    status: "APPROVED",
-    department,
-    limit: 5000,
-  });
+  const [approved, applied] = await Promise.all([
+    listOracleMappings({ status: "APPROVED", department, limit: 5000 }),
+    listOracleMappings({ status: "APPLIED", department, limit: 5000 }),
+  ]);
+  const rows = [...approved, ...applied].sort((a, b) => Number(b.id) - Number(a.id));
 
   return NextResponse.json({
     client: client.name,
@@ -25,7 +25,9 @@ export async function GET(req: NextRequest) {
       standardSystem: r.standardSystem,
       standardCode: r.standardCode,
       standardDisplay: r.standardDisplay,
+      workflowStatus: r.status,
       approvedAt: r.approvedAt,
+      appliedAt: r.appliedAt,
       updatedAt: r.updatedAt,
     })),
   });
