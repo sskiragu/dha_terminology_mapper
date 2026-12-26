@@ -865,9 +865,13 @@ export async function importTerminologyPackage({
 }
 
 
-// Read-only, exact-code lookup used to reconcile DHA live LOINC search results.
-// Does not import concepts, change TERM_ID or update any Care2000 tables.
-export async function lookupLoincCodes(codes) {
+// Read-only, exact-code lookup for verified DHA LOINC and HPT sources.
+// Never writes to Oracle or changes TERM_ID, mappings or approvals.
+export async function lookupTerminologyCodes({ system, codes }) {
+  const normalized = String(system || "").toUpperCase();
+  if (!["LOINC", "HPT"].includes(normalized)) {
+    throw httpError(400, "Unsupported live terminology system.");
+  }
   if (!Array.isArray(codes)) throw httpError(400, "Codes must be an array.");
   const unique = [...new Set(codes.map(v => String(v).trim()))];
   if (unique.length < 1 || unique.length > 25 ||
@@ -875,7 +879,7 @@ export async function lookupLoincCodes(codes) {
     throw httpError(400, "Provide 1 to 25 valid terminology codes.");
   }
 
-  const binds = {};
+  const binds = { system: normalized };
   const placeholders = unique.map((code, i) => {
     binds[`c${i}`] = code;
     return `:c${i}`;
@@ -890,7 +894,7 @@ export async function lookupLoincCodes(codes) {
               RETIRED_FLAG AS "retiredFlag",
               VERSION_NO AS "versionNo"
          FROM CARE.DHA_TERM_CONCEPT
-        WHERE SOURCE_SYSTEM = 'LOINC'
+        WHERE SOURCE_SYSTEM = :system
           AND SOURCE_CONCEPT_ID IN (${placeholders.join(", ")})
         ORDER BY SOURCE_CONCEPT_ID, TERM_ID`,
       binds,
@@ -899,4 +903,9 @@ export async function lookupLoincCodes(codes) {
     // Return *all* matches so a duplicate local source code cannot be hidden.
     return { matches: result.rows || [] };
   });
+}
+
+// Preserve the existing LOINC-only endpoint for compatibility with audit scripts.
+export async function lookupLoincCodes(codes) {
+  return lookupTerminologyCodes({ system: "LOINC", codes });
 }

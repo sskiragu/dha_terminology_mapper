@@ -138,7 +138,22 @@ export async function searchTerminology(params: {
 }
 
 
-// Exact-match read-only reconciliation against Oracle's CARE.DHA_TERM_CONCEPT.
+// Exact-match read-only reconciliation for LOINC and HPT source codes.
+export async function lookupOracleTerminologyCodes(system: "LOINC" | "HPT", codes: string[]) {
+  if (!Array.isArray(codes) || codes.length < 1 || codes.length > 25) {
+    throw new Error("A batch of 1 to 25 terminology codes is required.");
+  }
+  const { base } = config();
+  const url = new URL("/terminologies/lookup-codes", base);
+  url.searchParams.set("system", system);
+  url.searchParams.set("codes", codes.join(","));
+  return internalFetch<{ matches: Array<{
+    code: string; termId: number; display: string;
+    activeFlag?: string; retiredFlag?: string; versionNo?: string;
+  }> }>(url.pathname + url.search);
+}
+
+// Existing LOINC audit client remains available.
 export async function lookupOracleLoincCodes(codes: string[]) {
   if (!Array.isArray(codes) || codes.length < 1 || codes.length > 25) {
     throw new Error("A batch of 1 to 25 LOINC codes is required.");
