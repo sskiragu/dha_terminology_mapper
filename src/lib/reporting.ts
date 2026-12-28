@@ -396,3 +396,37 @@ export async function correctOracleMapping(
     }
   );
 }
+
+export type ApplyResetPreview = {
+  workflowId: string;
+  department: string;
+  careCode: string;
+  termId: number;
+  affectedRows: number;
+  restoreNullRows: number;
+  restoreExistingRows: number;
+  eligible: boolean;
+};
+
+export async function previewOracleAppliedReset(id: string) {
+  return internalFetch<ApplyResetPreview>(
+    `/mappings/${encodeURIComponent(id)}/reset`
+  );
+}
+
+export async function resetOracleAppliedMapping(
+  id: string,
+  payload: {
+    reason: string;
+    actor: { username: string; displayName: string };
+  }
+) {
+  return internalFetch<OracleMapping & {
+    restoredRows: number;
+    previousNullRows: number;
+    previousAssignedRows: number;
+  }>(`/mappings/${encodeURIComponent(id)}/reset`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
