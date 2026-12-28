@@ -53,7 +53,31 @@ BEGIN
 END;
 /
 
-PROMPT === 5. Real DHA KPS LOINC imaging candidates already in Oracle ===
+PROMPT === 5. Direct references from Care2000 Pharmacy master (if TERM_ID exists) ===
+DECLARE
+  v_column_count NUMBER := 0;
+  v_ref_count NUMBER := 0;
+BEGIN
+  SELECT COUNT(*) INTO v_column_count
+    FROM ALL_TAB_COLUMNS
+   WHERE OWNER = 'QUEST'
+     AND TABLE_NAME = 'PR_PRODUCT'
+     AND COLUMN_NAME = 'TERM_ID';
+  IF v_column_count = 0 THEN
+    DBMS_OUTPUT.PUT_LINE('QUEST.PR_PRODUCT.TERM_ID is not present.');
+  ELSE
+    EXECUTE IMMEDIATE
+      'SELECT COUNT(*) FROM QUEST.PR_PRODUCT p ' ||
+      'JOIN CARE.DHA_TERM_CONCEPT t ON t.TERM_ID = p.TERM_ID ' ||
+      'WHERE t.SOURCE_SYSTEM = ''SNOMED_CT'' ' ||
+      'AND t.SOURCE_CONCEPT_ID LIKE ''TEST-SCT-%'''
+    INTO v_ref_count;
+    DBMS_OUTPUT.PUT_LINE('Care pharmacy rows referring to synthetic TEST-SCT IDs: ' || v_ref_count);
+  END IF;
+END;
+/
+
+PROMPT === 6. Real DHA KPS LOINC imaging candidates already in Oracle ===
 SELECT t.TERM_ID, t.SOURCE_CONCEPT_ID, t.CONCEPT_NAME,
        t.ACTIVE_FLAG, t.RETIRED_FLAG
   FROM CARE.DHA_TERM_CONCEPT t
