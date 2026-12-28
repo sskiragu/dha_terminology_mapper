@@ -10,7 +10,7 @@ function httpError(status, message) {
 const SYSTEM_BY_DEPARTMENT = {
   PHARMACY: "HPT",
   LABORATORY: "LOINC",
-  RADIOLOGY: "SNOMED_CT",
+  RADIOLOGY: "LOINC",
 };
 
 function targetForDepartment(department) {
@@ -349,6 +349,29 @@ export async function applyMapping({ id, actor }) {
     if (m.status !== "APPROVED") {
       await connection.rollback();
       throw httpError(409, "Only approved mappings can be applied to Care2000.");
+    }
+
+    // Legacy approved TEST-SCT radiology demo mappings must never be applied.
+    // New radiology mappings use genuine active LOINC concepts; do not change
+    // existing workflow rows or Care master TERM_ID references automatically.
+    if (m.department === "RADIOLOGY") {
+      const termCheck = await connection.execute(
+        `SELECT SOURCE_SYSTEM AS "system",
+                SOURCE_CONCEPT_ID AS "code",
+                ACTIVE_FLAG AS "activeFlag",
+                RETIRED_FLAG AS "retiredFlag"
+           FROM CARE.DHA_TERM_CONCEPT
+          WHERE TERM_ID = :term_id`,
+        { term_id: Number(m.termId) },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      );
+      const term = termCheck.rows?.[0];
+      if (!term || term.system !== "LOINC" ||
+          term.activeFlag !== "Y" || term.retiredFlag === "Y" ||
+          !/^\\d{1,7}-\\d$/.test(String(term.code || ""))) {
+        await connection.rollback();
+        throw httpError(409, "Radiology write-back requires an active, complete LOINC imaging code; legacy synthetic SNOMED demo mappings cannot be applied.");
+      }
     }
 
     let appliedRows = 0;
