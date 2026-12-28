@@ -350,6 +350,9 @@ export default function ApplyApprovedTable({
 
       {canReset && (
         <section className="card overflow-hidden">
+          {resetError && (
+            <div className="notice m-4" role="alert">{resetError}</div>
+          )}
           <div className="card-header">
             <div>
               <h2 className="section-title">Applied to Care2000 — controlled reset</h2>
@@ -439,9 +442,6 @@ export default function ApplyApprovedTable({
                             Restore previous values
                           </button>
                         </div>
-                      )}
-                      {resetError && resettingId === null && (
-                        <p className="text-xs text-rose-700 mt-2" role="alert">{resetError}</p>
                       )}
                     </td>
                   </tr>
