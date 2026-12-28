@@ -93,7 +93,7 @@ Category: `OI_PROC_GRP_CD / OI_PROC_GRP_DES`
 
 Radiology scope is confirmed as `OI_PROC_DEPT='RAD'`. Its current Care groups include Radiology Administration, Dental Radiology, CT Scan, Mammography, MRI, Nuclear Medicine, X-Ray, PET CT and Ultrasound.
 
-Terminology: `SNOMED_CT` when an approved/licensed source is available.
+Terminology for the current DHA Kenya Patient Summary imaging-study mapping workflow: `LOINC` (verified genuine imaging codes; the published 25-code KPS ValueSet is a reference, not the entire LOINC catalogue). Synthetic `TEST-SCT-*` records must not be selected for new mappings or applied to Care2000. The Radiology clinical reviewer must verify that the selected LOINC code represents the actual imaging service.
 
 Workflow:
 
@@ -259,7 +259,7 @@ Worklist controls:
 - 25 / 50 / 100 rows per page;
 - Previous / Next server-side paging.
 
-Laboratory mappings use LOINC and Radiology mappings use SNOMED CT when that terminology source is available. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`.
+Laboratory and Radiology imaging-study mappings use LOINC. Radiology clinical terminology must be reviewed against the actual imaging study and applicable DHA FHIR profile; SNOMED CT demo codes are not eligible for new mappings. Both are stored in `CARE.DHA_MAPPING_WORKFLOW` with target `ORG_INS_PROCEDURE / OI_PROC_SEQ_NO`.
 
 Run `sql/05_add_service_term_id_writeback.sql` before enabling service write-back. Unlike Pharmacy, one logical service can have many physical `ORG_INS_PROCEDURE` rows because of `OI_CD`. Apply-to-Care therefore updates every row matching the same `OI_PROC_DEPT + OI_PROC_SEQ_NO`, rejects conflicting existing TERM_ID values, and commits the Care update plus workflow transition to `APPLIED` in one transaction.
 
@@ -282,4 +282,4 @@ For UAT presentations, use only the synthetic `TEST-SCT-*` package. Those identi
 
 Production SNOMED CT content must come from an approved/licensed source. The DHA standards point implementers to the Kenya National Health Terminology Service (KNHTS), while DHA FHIR implementation guides note that implementers must have the appropriate SNOMED CT licensing rights.
 
-After the demo, use `sql/06_cleanup_snomed_test_demo.sql` to remove synthetic test concepts once no workflows reference them.
+After the demo, first run `sql/08_audit_radiology_test_refs.sql`. Remove `TEST-SCT-*` concepts only after checking both workflow references and Care2000 `TERM_ID` references, with backups verified. Do not delete referenced concept IDs or reset the TERM_ID sequence.
