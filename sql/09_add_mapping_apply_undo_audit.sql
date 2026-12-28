@@ -1,6 +1,8 @@
 -- Oracle 11g: run once as CARE owner/authorized DBA on the intended .17 database.
 -- Adds durable, reversible per-row snapshots for FUTURE Care2000 TERM_ID applications.
 -- Does NOT alter any existing Care TERM_ID, old mappings or approval states.
+-- IMPORTANT: this schema change requires a verified backup and DBA approval.
+WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK
 SET SERVEROUTPUT ON
 
 DECLARE n NUMBER;
