@@ -368,7 +368,7 @@ export async function applyMapping({ id, actor }) {
       const term = termCheck.rows?.[0];
       if (!term || term.system !== "LOINC" ||
           term.activeFlag !== "Y" || term.retiredFlag === "Y" ||
-          !/^\\d{1,7}-\\d$/.test(String(term.code || ""))) {
+          !/^\d{1,7}-\d$/.test(String(term.code || ""))) {
         await connection.rollback();
         throw httpError(409, "Radiology write-back requires an active, complete LOINC imaging code; legacy synthetic SNOMED demo mappings cannot be applied.");
       }
