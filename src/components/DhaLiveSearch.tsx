@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { KPS_RADIOLOGY_CODES, KPS_RADIOLOGY_VALUESET_URL } from "@/lib/kpsRadiology";
+import { KPS_RADIOLOGY_CODES, KPS_RADIOLOGY_CODE_SET, KPS_RADIOLOGY_VALUESET_URL } from "@/lib/kpsRadiology";
 
 type LiveConcept = {
   system: string;
@@ -62,9 +62,10 @@ export default function DhaLiveSearch() {
       </p>
       {system === "RADIOLOGY" && (
         <p className="text-xs text-amber-700 mt-2">
-          Select one of DHA Kenya Patient Summary v0.1.0's 25 imaging study codes.
-          The selected code is checked live against DHA LOINC and the existing Oracle catalogue.
-          This is a clinical imaging study lookup, not a SHA billing/intervention code lookup.{" "}
+          Search DHA LOINC by imaging examination name or code, or use the quick-pick list of 25
+          DHA Kenya Patient Summary v0.1.0 imaging study codes. General search results may
+          include concepts outside this imaging value set and must be reviewed for suitability.
+          These are clinical terminology lookups, not SHA billing/intervention codes.{" "}
           <a className="underline" href={KPS_RADIOLOGY_VALUESET_URL} target="_blank" rel="noopener noreferrer">
             Official DHA KPS Radiology ValueSet
           </a>
@@ -89,39 +90,59 @@ export default function DhaLiveSearch() {
           <option value="HPT">Pharmacy (HPT)</option>
           <option value="RADIOLOGY">Radiology (LOINC imaging)</option>
         </select>
-        {system === "RADIOLOGY" ? (
+        <input
+          className="input flex-1"
+          aria-label={system === "RADIOLOGY" ? "Search DHA radiology LOINC name or code" : `Search DHA ${system} concepts`}
+          placeholder={
+            system === "HPT" ? "Search HPT (e.g. paracetamol)" :
+            system === "RADIOLOGY" ? "Search imaging study name or LOINC code (e.g. CT Head)" :
+            "Search LOINC (e.g. glucose)"
+          }
+          maxLength={100}
+          value={query}
+          onChange={e => {
+            setQuery(e.target.value);
+            setRows([]);
+            setSearched(false);
+            setError("");
+          }}
+        />
+        <button className="btn-primary" type="submit" disabled={busy || query.trim().length < 2}>
+          {busy ? "Searching DHA…" : "Search DHA"}
+        </button>
+      </form>
+      {system === "RADIOLOGY" && (
+        <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2">
+          <label className="text-xs text-slate-600" htmlFor="dha-kps-imaging-pick">
+            Quick-pick official KPS imaging code (optional):
+          </label>
           <select
+            id="dha-kps-imaging-pick"
             className="input flex-1"
-            aria-label="Select DHA KPS Radiology imaging study"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
+            aria-label="Optional DHA KPS imaging code quick-pick"
+            disabled={busy}
+            value={KPS_RADIOLOGY_CODE_SET.has(query.trim()) ? query.trim() : ""}
+            onChange={e => {
+              setQuery(e.target.value);
+              setRows([]);
+              setSearched(false);
+              setError("");
+            }}
           >
-            <option value="">Choose a DHA KPS imaging study (25 official LOINC codes)</option>
+            <option value="">Choose a KPS imaging code, or type freely above</option>
             {KPS_RADIOLOGY_CODES.map(item => (
               <option key={item.code} value={item.code}>
                 {item.display} ({item.code})
               </option>
             ))}
           </select>
-        ) : (
-          <input
-            className="input flex-1"
-            aria-label={`Search DHA ${system} concepts`}
-            placeholder={system === "HPT" ? "Search HPT (e.g. paracetamol)" : "Search LOINC (e.g. glucose)"}
-            maxLength={100}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-          />
-        )}
-        <button className="btn-primary" type="submit" disabled={busy || query.trim().length < 2}>
-          {busy ? "Searching DHA…" : "Search DHA"}
-        </button>
-      </form>
+        </div>
+      )}
 
       {error && <div role="alert" className="notice mt-3">{error}</div>}
       {searched && (
         <p className="text-xs text-slate-500 mt-3">
-          {rows.length} {system === "RADIOLOGY" ? "exact KPS imaging code results (live DHA lookup)" : "results returned (first page, maximum 10)"}.{" "}
+          {rows.length} results returned (first page, maximum 10).{" "}
           <b className="text-emerald-700">{rows.filter(r => r.matchStatus === "MATCHED").length} matched</b>
           {" · "}
           <b>{rows.filter(r => r.matchStatus === "NOT_IN_ORACLE").length} not in Oracle</b>
@@ -141,7 +162,12 @@ export default function DhaLiveSearch() {
             <tbody>
               {rows.map((r, i) => (
                 <tr key={`${r.system}:${r.code}:${i}`}>
-                  <td className="font-medium">{r.code}</td>
+                  <td className="font-medium">
+                    {r.code}
+                    {system === "RADIOLOGY" && KPS_RADIOLOGY_CODE_SET.has(r.code) && (
+                      <div className="text-xs text-emerald-700 mt-1">DHA KPS imaging ValueSet</div>
+                    )}
+                  </td>
                   <td>
                     {r.display}
                     {r.localDisplay && r.localDisplay !== r.display && (
@@ -185,12 +211,13 @@ export default function DhaLiveSearch() {
       {searched && rows.length === 0 && (
         <p className="text-sm text-slate-500 mt-4">
           {system === "RADIOLOGY"
-            ? "DHA UAT did not return this exact KPS imaging code. No Oracle coverage conclusion can be made."
+            ? "DHA UAT returned no matching LOINC concepts for this search. Try a different code or name; this does not establish that a code is absent from the full catalogue."
             : "No results for this search."}
         </p>
       )}
       <p className="text-xs text-amber-700 mt-4">
         UAT validation only. Matches use exact terminology system and code, not clinical equivalence.
+        Broad Radiology text search can include LOINC codes outside DHA's KPS imaging ValueSet.
         Radiology KPS imaging codes are not SHA claim/intervention codes.
         No Save, Create Mapping, Approval, or Oracle write-back action is available here.
       </p>
