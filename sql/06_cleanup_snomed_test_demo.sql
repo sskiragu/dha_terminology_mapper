@@ -28,6 +28,9 @@ BEGIN
    WHERE OWNER = 'CARE'
      AND TABLE_NAME = 'ORG_INS_PROCEDURE'
      AND COLUMN_NAME = 'TERM_ID';
+  IF v_has_column <> 1 THEN
+    RAISE_APPLICATION_ERROR(-20082, 'Cannot verify CARE.ORG_INS_PROCEDURE.TERM_ID; cleanup blocked.');
+  END IF;
   IF v_has_column > 0 THEN
     EXECUTE IMMEDIATE
       'SELECT COUNT(*) FROM CARE.ORG_INS_PROCEDURE p ' ||
@@ -42,6 +45,9 @@ BEGIN
    WHERE OWNER = 'QUEST'
      AND TABLE_NAME = 'PR_PRODUCT'
      AND COLUMN_NAME = 'TERM_ID';
+  IF v_has_column <> 1 THEN
+    RAISE_APPLICATION_ERROR(-20083, 'Cannot verify QUEST.PR_PRODUCT.TERM_ID; cleanup blocked.');
+  END IF;
   IF v_has_column > 0 THEN
     EXECUTE IMMEDIATE
       'SELECT COUNT(*) FROM QUEST.PR_PRODUCT p ' ||
