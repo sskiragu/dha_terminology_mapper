@@ -24,7 +24,7 @@ export default function AppShell({
     { href: "/dashboard", label: "Mapping", show: has("mapping.view") },
     { href: "/terminology", label: "Browse terminology", show: has("terminology.search") },
     { href: "/approvals", label: "Approvals", show: has("mapping.review") },
-    { href: "/apply", label: "Approved mappings", show: has("mapping.apply") || has("mapping.review") },
+    { href: "/apply", label: "Approved mappings", show: has("mapping.apply") || has("mapping.review") || has("mapping.reset") },
     { href: "/admin/terminology", label: "Terminology admin", show: has("terminology.import") },
     { href: "/admin/access", label: "Administration", show: has("admin.manage") },
   ];
