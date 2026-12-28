@@ -351,6 +351,22 @@ export async function applyMapping({ id, actor }) {
       throw httpError(409, "Only approved mappings can be applied to Care2000.");
     }
 
+    // Reversible Apply requires the Oracle apply-audit migration. Without it,
+    // stop BEFORE any Care master DML instead of silently writing an untracked ID.
+    const tracking = await connection.execute(
+      `SELECT COUNT(*) AS "cnt"
+         FROM ALL_TABLES
+        WHERE OWNER = 'CARE'
+          AND TABLE_NAME IN ('DHA_MAPPING_APPLY_AUDIT','DHA_MAPPING_APPLY_ROW')`,
+      {},
+      { outFormat: oracledb.OUT_FORMAT_OBJECT }
+    );
+    if (Number(tracking.rows?.[0]?.cnt || 0) !== 2) {
+      await connection.rollback();
+      throw httpError(503,
+        "Care2000 Apply is disabled until the Oracle apply-reset audit migration is installed on the terminology database.");
+    }
+
     // Legacy approved TEST-SCT radiology demo mappings must never be applied.
     // New radiology mappings use genuine active LOINC concepts; do not change
     // existing workflow rows or Care master TERM_ID references automatically.
