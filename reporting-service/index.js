@@ -19,6 +19,8 @@ import {
   submitMapping,
   reviewMapping,
   applyMapping,
+  previewAppliedMappingReset,
+  resetAppliedMapping,
   revokeApproval,
   correctReturnedMapping,
 } from "./mappings.js";
@@ -155,6 +157,19 @@ app.post("/mappings/:id/review", auth, asyncRoute(async (req, res) => {
 app.post("/mappings/:id/apply", auth, asyncRoute(async (req, res) => {
   res.json(await applyMapping({
     id: req.params.id,
+    actor: req.body.actor,
+  }));
+}));
+
+// Read-only preview and strictly audited reset via internal service token.
+app.get("/mappings/:id/reset", auth, asyncRoute(async (req, res) => {
+  res.json(await previewAppliedMappingReset(req.params.id));
+}));
+
+app.post("/mappings/:id/reset", auth, asyncRoute(async (req, res) => {
+  res.json(await resetAppliedMapping({
+    id: req.params.id,
+    reason: req.body.reason,
     actor: req.body.actor,
   }));
 }));
