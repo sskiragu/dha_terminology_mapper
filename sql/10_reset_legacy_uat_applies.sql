@@ -17,6 +17,15 @@ SELECT SYS_CONTEXT('USERENV','DB_NAME') AS DB_NAME,
        USER AS CONNECTED_USER
   FROM DUAL;
 
+-- Never run this cleanup using a different schema owner.
+BEGIN
+  IF USER <> 'CARE' THEN
+    RAISE_APPLICATION_ERROR(-20111,
+      'Stop: connect to the authorized Oracle .17 CARE owner before proceeding.');
+  END IF;
+END;
+/
+
 PROMPT === Create dedicated permanent evidence for one-time UAT cleanup ===
 -- DDL is intentional and commits independently. It creates ONLY an audit table.
 DECLARE
