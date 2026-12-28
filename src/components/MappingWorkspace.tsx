@@ -61,8 +61,9 @@ function toDept(v: string) {
 
 function terminologyFor(department: string) {
   if (department === "PHARMACY") return "HPT";
-  if (department === "LABORATORY") return "LOINC";
-  return "SNOMED_CT";
+  // Radiology maps to real LOINC imaging study codes, not TEST-SCT demo concepts.
+  if (department === "LABORATORY" || department === "RADIOLOGY") return "LOINC";
+  return "";
 }
 
 function statusClass(status: string) {
@@ -618,6 +619,14 @@ export default function MappingWorkspace({ session }: { session: Session }) {
                   </button>
                 </div>
 
+                {department === "RADIOLOGY" && (
+                  <p className="text-xs text-amber-700 mt-2">
+                    Select a real LOINC imaging study for this Care2000 service.
+                    Not every LOINC search result represents imaging. Confirm modality,
+                    anatomy and contrast with the Radiology reviewer before approval.
+                    Synthetic TEST-SCT demo codes are not eligible.
+                  </p>
+                )}
                 <p className="text-xs text-slate-500 mt-1">
                   {correctingId
                     ? "Choose the corrected active terminology concept. This will change the returned workflow back to DRAFT."
