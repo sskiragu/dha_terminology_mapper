@@ -8,6 +8,7 @@ const permissions = [
   ['mapping.submit', 'Submit mappings'],
   ['mapping.review', 'Approve/return mappings'],
   ['mapping.apply', 'Apply approved mappings to Care2000 master data'],
+  ['mapping.reset', 'Restore previously applied Care2000 TERM_ID values using recorded snapshots'],
   ['mapping.export', 'Export approved mappings'],
   ['terminology.search', 'Search terminology'],
   ['terminology.import', 'Import terminology packages'],
