@@ -21,7 +21,7 @@ function failure(error: string, status = 502) {
   });
 }
 
-// Deliberately read-only: approved DHA LOINC/HPT and KPS imaging-Loinc scopes only.
+// Deliberately read-only: DHA LOINC/HPT search, with optional KPS imaging code quick-picks.
 // No changes to local Oracle terminology, mapping or approval records.
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
@@ -44,11 +44,10 @@ export async function GET(req: NextRequest) {
   if (q.length < 2 || q.length > 100) {
     return failure("Search must contain 2 to 100 characters.", 400);
   }
-  // Radiology is specifically the 25-code KPS imaging study ValueSet, not
-  // arbitrary LOINC, synthetic SNOMED CT, or SHA intervention billing codes.
-  if (system === "RADIOLOGY" && !KPS_RADIOLOGY_CODE_SET.has(q)) {
-    return failure("Select a valid imaging-study code from the DHA KPS Radiology ValueSet.", 400);
-  }
+  // Radiology accepts normal read-only LOINC text/code search. If the user
+  // selects an official KPS code, require an exact returned code match.
+  // Broader DHA results are not automatically asserted to be imaging studies.
+  const exactKpsCode = system === "RADIOLOGY" && KPS_RADIOLOGY_CODE_SET.has(q);
 
   const clientId = process.env.DHA_TS_CLIENT_ID;
   const clientSecret = process.env.DHA_TS_CLIENT_SECRET;
@@ -107,11 +106,11 @@ export async function GET(req: NextRequest) {
       .filter(v => typeof v.code === "string" && typeof v.display === "string" &&
         typeof v.system === "string")
       .map(v => ({ system: String(v.system), code: String(v.code), display: String(v.display) }))
-      // DHA's search can return nearby concepts; KPS Radiology must be exact.
+      // Do not represent unrelated upstream sources as LOINC. Exact KPS code
+      // lookups must not display loosely matching results as a selected code.
       .filter(v => system !== "RADIOLOGY" || (
-        v.code === q &&
-        KPS_RADIOLOGY_CODE_SET.has(v.code) &&
-        /\/orgs\/Regenstrief\/sources\/LOINC\/?$/.test(v.system)
+        /\/orgs\/Regenstrief\/sources\/LOINC\/?$/.test(v.system) &&
+        (!exactKpsCode || v.code === q)
       ));
 
     // Only an exact code within the same source system can resolve to a local TERM_ID.
@@ -161,7 +160,7 @@ export async function GET(req: NextRequest) {
         readOnly: true,
         system,
         source: `DHA UAT / ${source.owner} / ${source.code}` +
-          (system === "RADIOLOGY" ? " / KPS Radiology v0.1.0" : ""),
+          (system === "RADIOLOGY" && exactKpsCode ? " / KPS Radiology exact code" : ""),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
