@@ -10,7 +10,8 @@ export default async function Page() {
   const u = await requireSession();
   const canApply = hasPermission(u, "mapping.apply");
   const canReview = hasPermission(u, "mapping.review");
-  if (!canApply && !canReview) redirect("/dashboard");
+  const canReset = hasPermission(u, "mapping.reset");
+  if (!canApply && !canReview && !canReset) redirect("/dashboard");
 
   return (
     <AppShell
@@ -21,7 +22,7 @@ export default async function Page() {
         permissions: u.permissions,
       }}
     >
-      <ApplyApprovedTable canApply={canApply} canReview={canReview} />
+      <ApplyApprovedTable canApply={canApply} canReview={canReview} canReset={canReset} />
     </AppShell>
   );
 }
