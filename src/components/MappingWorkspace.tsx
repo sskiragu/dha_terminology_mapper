@@ -61,8 +61,9 @@ function toDept(v: string) {
 
 function terminologyFor(department: string) {
   if (department === "PHARMACY") return "HPT";
-  if (department === "LABORATORY") return "LOINC";
-  return "SNOMED_CT";
+  // Radiology maps to real LOINC imaging study codes, not TEST-SCT demo concepts.
+  if (department === "LABORATORY" || department === "RADIOLOGY") return "LOINC";
+  return "";
 }
 
 function statusClass(status: string) {
