@@ -1,4 +1,43 @@
+-- Safe, read-only preflight. Abort immediately if the terminology schema
+-- is absent or inaccessible: do not infer zero references from ORA-00942.
+WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK
 SET SERVEROUTPUT ON
+SET LINESIZE 180
+SET PAGESIZE 100
+
+PROMPT === Connection identity (verify the intended Oracle instance) ===
+SELECT SYS_CONTEXT('USERENV','DB_NAME') AS "DB_NAME",
+       SYS_CONTEXT('USERENV','INSTANCE_NAME') AS "INSTANCE_NAME",
+       USER AS "CONNECTED_USER"
+  FROM DUAL;
+
+PROMPT === Required terminology objects must be accessible ===
+DECLARE
+  v_count NUMBER;
+BEGIN
+  SELECT COUNT(*) INTO v_count
+    FROM ALL_OBJECTS
+   WHERE OWNER = 'CARE'
+     AND OBJECT_NAME = 'DHA_TERM_CONCEPT'
+     AND OBJECT_TYPE IN ('TABLE','VIEW');
+  IF v_count = 0 THEN
+    RAISE_APPLICATION_ERROR(-20091,
+      'STOP: CARE.DHA_TERM_CONCEPT is missing or inaccessible in this Oracle session. Check the instance/schema and SELECT grants.');
+  END IF;
+
+  SELECT COUNT(*) INTO v_count
+    FROM ALL_OBJECTS
+   WHERE OWNER = 'CARE'
+     AND OBJECT_NAME = 'DHA_MAPPING_WORKFLOW'
+     AND OBJECT_TYPE IN ('TABLE','VIEW');
+  IF v_count = 0 THEN
+    RAISE_APPLICATION_ERROR(-20092,
+      'STOP: CARE.DHA_MAPPING_WORKFLOW is missing or inaccessible. This is not a safe cleanup target.');
+  END IF;
+  DBMS_OUTPUT.PUT_LINE('Required terminology objects visible: PASS.');
+END;
+/
+
 PROMPT =============================================================
 PROMPT Radiology TEST-SCT reference and real LOINC readiness audit
 PROMPT READ ONLY: performs no INSERT, UPDATE, DELETE or COMMIT.
