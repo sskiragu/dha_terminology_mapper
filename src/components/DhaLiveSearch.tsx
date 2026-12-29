@@ -57,7 +57,7 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
   async function registerMissingConcept(concept: LiveConcept) {
     if (!canRegister || !attest || concept.matchStatus !== "NOT_IN_ORACLE") return;
     if (!window.confirm(
-      "Register DHA " + system + " code " + concept.code + " into the local Oracle catalogue?\\n\\n" +
+      "Register DHA " + system + " code " + concept.code + " into the local Oracle catalogue?\n\n" +
       "This creates one local TERM_ID but DOES NOT create or approve any departmental mapping."
     )) return;
     setRegistrationBusy(concept.code);
@@ -96,8 +96,8 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
 
   function registrationEligible(row: LiveConcept) {
     return system === "HPT"
-      ? /^[A-Z]{2}\\d+(?:-\\d+)?$/.test(row.code)
-      : /^\\d{1,7}-\\d$/.test(row.code);
+      ? /^[A-Z]{2}\d+(?:-\d+)?$/.test(row.code)
+      : /^\d{1,7}-\d$/.test(row.code);
   }
 
   return (
