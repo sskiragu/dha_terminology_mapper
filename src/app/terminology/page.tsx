@@ -21,7 +21,7 @@ export default async function Page() {
       }}
     >
       <TerminologyBrowser />
-      {process.env.DHA_TS_ENABLED === "true" && <DhaLiveSearch />}
+      {process.env.DHA_TS_ENABLED === "true" && <DhaLiveSearch canRegister={hasPermission(u, "terminology.register")} />}
     </AppShell>
   );
 }
