@@ -103,7 +103,7 @@ Department rules in this package:
 
 - Pharmacy → HPT
 - Laboratory → LOINC
-- Radiology → SNOMED CT when an approved/licensed source is available
+- Radiology imaging studies → genuine LOINC codes, subject to clinical review and the applicable DHA FHIR profile; never synthetic TEST-SCT demo codes
 
 ## 7. Source of truth
 

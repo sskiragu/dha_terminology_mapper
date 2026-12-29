@@ -15,11 +15,12 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const rows = await listOracleMappings({
-    status: "APPROVED",
-    department: u.role === "ADMIN" ? null : u.department,
-    limit: 5000,
-  });
+  const department = u.role === "ADMIN" ? null : u.department;
+  const [approved, applied] = await Promise.all([
+    listOracleMappings({ status: "APPROVED", department, limit: 5000 }),
+    listOracleMappings({ status: "APPLIED", department, limit: 5000 }),
+  ]);
+  const rows = [...approved, ...applied].sort((a, b) => Number(b.id) - Number(a.id));
 
   const header = [
     "site_code",
@@ -30,8 +31,11 @@ export async function GET() {
     "standard_system",
     "standard_code",
     "standard_display",
+    "workflow_status",
     "approved_by",
     "approved_at",
+    "applied_by",
+    "applied_at",
   ].join(",");
 
   const lines = rows.map(r =>
@@ -44,8 +48,11 @@ export async function GET() {
       r.standardSystem,
       r.standardCode,
       r.standardDisplay,
+      r.status,
       r.approvedBy?.displayName,
       r.approvedAt,
+      r.appliedBy,
+      r.appliedAt,
     ].map(csv).join(",")
   );
 

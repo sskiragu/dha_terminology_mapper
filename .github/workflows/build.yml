@@ -1,0 +1,40 @@
+name: Build verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Check reporting-service syntax
+        run: |
+          node --check reporting-service/index.js
+          node --check reporting-service/source-records.js
+          node --check reporting-service/mappings.js
+          node --check reporting-service/oracle.js
+
+      - name: Build application
+        run: npm run build
