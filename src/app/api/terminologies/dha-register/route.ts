@@ -26,6 +26,10 @@ export async function POST(req: NextRequest) {
   if (!hasPermission(user, "terminology.register")) {
     return failure("Live terminology registration permission required.", 403);
   }
+  const origin = req.headers.get("origin");
+  if (!origin || origin !== req.nextUrl.origin) {
+    return failure("Registration requires a same-origin browser request.", 403);
+  }
   if (process.env.DHA_TS_ENABLED !== "true") {
     return failure("DHA live terminology is disabled.", 404);
   }
