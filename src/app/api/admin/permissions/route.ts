@@ -12,6 +12,7 @@ const corePermissions = new Set([
   "mapping.review",
   "mapping.export",
   "terminology.search",
+  "terminology.register",
   "terminology.import",
   "source.read",
   "admin.manage",
