@@ -129,7 +129,7 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
           className="input sm:w-52"
           aria-label="DHA terminology source"
           value={system}
-          disabled={busy}
+          disabled={busy || registrationBusy !== null}
           onChange={e => {
             setSystem(e.target.value as "LOINC" | "HPT" | "RADIOLOGY");
             setQuery("");
@@ -153,6 +153,7 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
             "Search LOINC (e.g. glucose)"
           }
           maxLength={100}
+          disabled={registrationBusy !== null}
           value={query}
           onChange={e => {
             setQuery(e.target.value);
@@ -163,7 +164,7 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
             setAttest(false);
           }}
         />
-        <button className="btn-primary" type="submit" disabled={busy || query.trim().length < 2}>
+        <button className="btn-primary" type="submit" disabled={busy || registrationBusy !== null || query.trim().length < 2}>
           {busy ? "Searching DHA…" : "Search DHA"}
         </button>
       </form>
@@ -176,7 +177,7 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
             id="dha-kps-imaging-pick"
             className="input flex-1"
             aria-label="Optional DHA KPS imaging code quick-pick"
-            disabled={busy}
+            disabled={busy || registrationBusy !== null}
             value={KPS_RADIOLOGY_CODE_SET.has(query.trim()) ? query.trim() : ""}
             onChange={e => {
               setQuery(e.target.value);
