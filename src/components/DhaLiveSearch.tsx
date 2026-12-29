@@ -12,15 +12,18 @@ type LiveConcept = {
   localDisplay: string | null;
 };
 
-// Live DHA results are reconciled read-only to existing Oracle concept codes.
-// This screen does not create mappings, import concepts, or write to Oracle.
-export default function DhaLiveSearch() {
+// Live results are read-only. An independently authorized, explicit action
+// can register one verified missing concept without creating a Care mapping.
+export default function DhaLiveSearch({ canRegister }: { canRegister: boolean }) {
   const [system, setSystem] = useState<"LOINC" | "HPT" | "RADIOLOGY">("LOINC");
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<LiveConcept[]>([]);
   const [busy, setBusy] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
+  const [registrationBusy, setRegistrationBusy] = useState<string | null>(null);
+  const [registrationMessage, setRegistrationMessage] = useState("");
+  const [attest, setAttest] = useState(false);
 
   async function handleSearch(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -33,6 +36,8 @@ export default function DhaLiveSearch() {
     setError("");
     setSearched(false);
     setRows([]);
+    setRegistrationMessage("");
+    setAttest(false);
     try {
       const res = await fetch(`/api/terminologies/dha-live?system=${system}&q=${encodeURIComponent(q)}`, {
         cache: "no-store",
@@ -48,6 +53,53 @@ export default function DhaLiveSearch() {
     }
   }
 
+
+  async function registerMissingConcept(concept: LiveConcept) {
+    if (!canRegister || !attest || concept.matchStatus !== "NOT_IN_ORACLE") return;
+    if (!window.confirm(
+      "Register DHA " + system + " code " + concept.code + " into the local Oracle catalogue?\\n\\n" +
+      "This creates one local TERM_ID but DOES NOT create or approve any departmental mapping."
+    )) return;
+    setRegistrationBusy(concept.code);
+    setRegistrationMessage("");
+    setError("");
+    try {
+      const response = await fetch("/api/terminologies/dha-register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope: system, code: concept.code, attested: true }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Registration failed.");
+      setRows(prev => prev.map(row =>
+        row.system === concept.system && row.code === concept.code
+          ? {
+              ...row,
+              termId: Number(result.termId),
+              matchStatus: "MATCHED" as const,
+              localDisplay: String(result.display || concept.display),
+            }
+          : row
+      ));
+      setRegistrationMessage(
+        (result.created ? "Registered new DHA concept" : "Reused existing Oracle concept") +
+        " — " + concept.code + " / TERM_ID " + result.termId +
+        ". Available for departmental mapping after clinical review; no Care2000 records changed."
+      );
+      setAttest(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to register the DHA concept.");
+    } finally {
+      setRegistrationBusy(null);
+    }
+  }
+
+  function registrationEligible(row: LiveConcept) {
+    return system === "HPT"
+      ? /^[A-Z]{2}\\d+(?:-\\d+)?$/.test(row.code)
+      : /^\\d{1,7}-\\d$/.test(row.code);
+  }
+
   return (
     <section className="card p-5 mt-5">
       <div className="eyebrow">External catalogue · DHA UAT</div>
@@ -55,10 +107,10 @@ export default function DhaLiveSearch() {
         DHA Live Search — {system === "RADIOLOGY" ? "Radiology (LOINC imaging)" : system}
       </h2>
       <p className="text-sm text-slate-600 mt-2">
-        Read-only concepts from DHA Terminology Service
+        Live concepts from DHA Terminology Service
         ({system === "HPT" ? "MOH-PPB / HPT" : "Regenstrief / LOINC"}).
         The existing local TERM_ID is shown only when the exact source code is found under the same terminology system in Oracle.
-        Search results are read-only; mappings and departmental approvals continue in the Local Terminology catalogue above.
+        Searching is read-only. An authorized user may explicitly register a missing genuine code in Oracle; this does not create or approve mappings. Departmental workflows remain separate.
       </p>
       {system === "RADIOLOGY" && (
         <p className="text-xs text-amber-700 mt-2">
@@ -84,6 +136,8 @@ export default function DhaLiveSearch() {
             setRows([]);
             setSearched(false);
             setError("");
+            setRegistrationMessage("");
+            setAttest(false);
           }}
         >
           <option value="LOINC">Laboratory (LOINC)</option>
@@ -105,6 +159,8 @@ export default function DhaLiveSearch() {
             setRows([]);
             setSearched(false);
             setError("");
+            setRegistrationMessage("");
+            setAttest(false);
           }}
         />
         <button className="btn-primary" type="submit" disabled={busy || query.trim().length < 2}>
@@ -127,6 +183,8 @@ export default function DhaLiveSearch() {
               setRows([]);
               setSearched(false);
               setError("");
+              setRegistrationMessage("");
+              setAttest(false);
             }}
           >
             <option value="">Choose a KPS imaging code, or type freely above</option>
@@ -139,7 +197,19 @@ export default function DhaLiveSearch() {
         </div>
       )}
 
-      {error && <div role="alert" className="notice mt-3">{error}</div>}
+      {canRegister && rows.some(row => row.matchStatus === "NOT_IN_ORACLE" && registrationEligible(row)) && (
+        <label className="mt-3 flex items-start gap-2 text-xs text-amber-800">
+          <input type="checkbox" checked={attest} disabled={registrationBusy !== null}
+            onChange={e => setAttest(e.target.checked)} />
+          I reviewed the selected DHA concept and its clinical applicability. DHA search results
+          do not independently establish active status; I authorize its registration as active in
+          the local catalogue, subject to departmental review before any Care2000 mapping.
+        </label>
+      )}
+      {registrationMessage && (
+        <div className="notice mt-3" role="status">{registrationMessage}</div>
+      )}
+      {error && <div role="alert" className="notice mt-3">{error}</div>
       {searched && (
         <p className="text-xs text-slate-500 mt-3">
           {rows.length} results returned (first page, maximum 10).{" "}
@@ -157,7 +227,7 @@ export default function DhaLiveSearch() {
         <div className="overflow-x-auto mt-3">
           <table className="data-table min-w-[850px]">
             <thead>
-              <tr><th>{system === "RADIOLOGY" ? "LOINC imaging" : system} code</th><th>Description</th><th>Oracle TERM_ID</th><th>Match status</th><th>Source</th></tr>
+              <tr><th>{system === "RADIOLOGY" ? "LOINC imaging" : system} code</th><th>Description</th><th>Oracle TERM_ID</th><th>Match status</th><th>Source</th>{canRegister && <th>Local catalogue action</th>}</tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
@@ -202,6 +272,26 @@ export default function DhaLiveSearch() {
                     )}
                   </td>
                   <td className="text-xs text-slate-500 break-all">{r.system}</td>
+                  {canRegister && (
+                    <td>
+                      {r.matchStatus === "NOT_IN_ORACLE" && registrationEligible(r) ? (
+                        <button
+                          className="btn-secondary"
+                          disabled={!attest || registrationBusy !== null}
+                          onClick={() => registerMissingConcept(r)}
+                          type="button"
+                        >
+                          {registrationBusy === r.code ? "Verifying DHA…" : "Register in Oracle"}
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-500">
+                          {r.matchStatus === "DUPLICATE_LOCAL" ? "Resolve local duplicates" :
+                           r.matchStatus === "MATCHED" ? "Existing TERM_ID" :
+                           "Non-registerable LOINC Part/code"}
+                        </span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -219,7 +309,8 @@ export default function DhaLiveSearch() {
         UAT validation only. Matches use exact terminology system and code, not clinical equivalence.
         Broad Radiology text search can include LOINC codes outside DHA's KPS imaging ValueSet.
         Radiology KPS imaging codes are not SHA claim/intervention codes.
-        No Save, Create Mapping, Approval, or Oracle write-back action is available here.
+        Registration is an explicit permission-controlled step only; no mapping,
+        approval or Care2000 write-back action is available here.
       </p>
     </section>
   );
