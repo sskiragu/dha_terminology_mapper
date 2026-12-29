@@ -6,6 +6,7 @@ import {
   searchTerminology,
   lookupLoincCodes,
   lookupTerminologyCodes,
+  registerVerifiedDhaConcept,
   browseTerminology,
   terminologyGroups,
   terminologySummary,
@@ -84,6 +85,12 @@ app.get("/terminologies/search", auth, asyncRoute(async (req, res) => {
 app.get("/terminologies/lookup-codes", auth, asyncRoute(async (req, res) => {
   const codes = String(req.query.codes || "").split(",").map(x => x.trim()).filter(Boolean);
   res.json(await lookupTerminologyCodes({ system: req.query.system, codes }));
+}));
+
+// Internal-token protected; the Next.js server must reverify exact DHA concept
+// and enforce terminology.register before calling this endpoint.
+app.post("/terminologies/register-live", auth, asyncRoute(async (req, res) => {
+  res.json(await registerVerifiedDhaConcept(req.body || {}));
 }));
 
 // Existing endpoint retained for LOINC audit compatibility.
