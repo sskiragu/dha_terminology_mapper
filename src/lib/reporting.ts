@@ -430,3 +430,23 @@ export async function resetOracleAppliedMapping(
     body: JSON.stringify(payload),
   });
 }
+
+export async function registerOracleLiveConcept(payload: {
+  system: "LOINC" | "HPT";
+  code: string;
+  display: string;
+  sourceUrl: string;
+  actor: string;
+}): Promise<{
+  created: boolean;
+  system: "LOINC" | "HPT";
+  code: string;
+  display: string;
+  termId: number;
+  activeFlag: string;
+}> {
+  return internalFetch("/terminologies/register-live", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
