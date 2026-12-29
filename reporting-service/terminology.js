@@ -909,3 +909,103 @@ export async function lookupTerminologyCodes({ system, codes }) {
 export async function lookupLoincCodes(codes) {
   return lookupTerminologyCodes({ system: "LOINC", codes });
 }
+
+
+// Registers exactly one live DHA concept, independently verified by Next.js.
+// Existing terminology records, TERM_IDs and mappings are NEVER overwritten.
+// Explicit authorized attestation is required: the DHA search response has
+// no reliable active/retired flag.
+export async function registerVerifiedDhaConcept({
+  system, code, display, sourceUrl, actor,
+}) {
+  const normalized = String(system || "").toUpperCase();
+  const validCode = normalized === "LOINC"
+    ? /^\d{1,7}-\d$/.test(String(code || ""))
+    : normalized === "HPT"
+      ? /^[A-Z]{2}\d+(?:-\d+)?$/.test(String(code || ""))
+      : false;
+  const expectedUrl = normalized === "LOINC"
+    ? "https://ilm-dev.dha.go.ke/ocl/orgs/Regenstrief/sources/LOINC/"
+    : normalized === "HPT"
+      ? "https://ilm-dev.dha.go.ke/ocl/orgs/MOH-PPB/sources/HPT/"
+      : "";
+  if (!validCode || sourceUrl !== expectedUrl) {
+    throw httpError(400, "Unsupported or unverified DHA terminology code/source.");
+  }
+  const name = String(display || "").trim();
+  const username = String(actor || "").trim();
+  if (!name || name.length > 500 || !username || username.length > 100) {
+    throw httpError(400, "Verified display and registering account are required.");
+  }
+  const prefix = normalized === "HPT" ? code.match(/^[A-Z]+/)?.[0] || null : null;
+  const hptGroups = {
+    GE: "Generic concepts", PH: "Pharmaceutical products",
+    AC: "Active components", DF: "Dosage forms",
+    RT: "Routes of administration", UM: "Units of measure",
+  };
+
+  return withDhaConnection(async connection => {
+    try {
+      // Serialises insert even if the existing catalogue lacks a unique
+      // (source, code) constraint. Concurrent imports must not run during UAT.
+      await connection.execute(
+        "LOCK TABLE CARE.DHA_TERM_CONCEPT IN SHARE ROW EXCLUSIVE MODE WAIT 5"
+      );
+      const existing = await connection.execute(
+        'SELECT TERM_ID AS "termId", CONCEPT_NAME AS "display", ' +
+        'ACTIVE_FLAG AS "activeFlag" FROM CARE.DHA_TERM_CONCEPT ' +
+        'WHERE SOURCE_SYSTEM = :system AND SOURCE_CONCEPT_ID = :code',
+        { system: normalized, code },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      );
+      if (existing.rows.length > 1) {
+        throw httpError(409, "Multiple local TERM_IDs exist for this code. Resolve duplicates first.");
+      }
+      if (existing.rows.length === 1) {
+        await connection.commit();
+        return {
+          created: false, system: normalized, code,
+          termId: Number(existing.rows[0].termId),
+          display: existing.rows[0].display,
+          activeFlag: existing.rows[0].activeFlag,
+        };
+      }
+
+      const sourceJson = JSON.stringify({
+        method: "DHA_LIVE_EXACT_SEARCH",
+        owner: normalized === "HPT" ? "MOH-PPB" : "Regenstrief",
+        source: normalized, sourceUrl, code, display: name,
+        recordedAt: new Date().toISOString(),
+        registeredBy: username,
+        activationBasis: "Explicit user attestation; live DHA search does not expose authoritative active state",
+      });
+      const sql = [
+        "INSERT INTO CARE.DHA_TERM_CONCEPT",
+        "(SOURCE_SYSTEM, SOURCE_CONCEPT_ID, CONCEPT_NAME, CONCEPT_TYPE,",
+        " ACTIVE_FLAG, RETIRED_FLAG, VERSION_NO, SOURCE_JSON,",
+        " BROWSE_GROUP_CODE, BROWSE_GROUP_NAME, BROWSE_SUBGROUP_CODE, BROWSE_SUBGROUP_NAME,",
+        " CREATED_DATE, UPDATED_DATE)",
+        "VALUES (:system, :code, :display, :concept_type,",
+        " 'Y', 'N', NULL, :source_json, :group_code, :group_name, NULL, NULL,",
+        " SYSDATE, SYSDATE) RETURNING TERM_ID INTO :term_id",
+      ].join(" ");
+      const added = await connection.execute(sql, {
+        system: normalized, code, display: name,
+        concept_type: normalized === "LOINC" ? "LOINC" : "Code",
+        source_json: { val: sourceJson, type: oracledb.CLOB },
+        group_code: prefix,
+        group_name: prefix ? hptGroups[prefix] || prefix : "OTHER",
+        term_id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
+      });
+      const termId = Number(added.outBinds.term_id[0]);
+      await connection.commit();
+      return {
+        created: true, system: normalized, code, termId,
+        display: name, activeFlag: "Y",
+      };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    }
+  });
+}
