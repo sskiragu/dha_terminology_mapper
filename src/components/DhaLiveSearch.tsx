@@ -210,7 +210,7 @@ export default function DhaLiveSearch({ canRegister }: { canRegister: boolean })
       {registrationMessage && (
         <div className="notice mt-3" role="status">{registrationMessage}</div>
       )}
-      {error && <div role="alert" className="notice mt-3">{error}</div>
+      {error && <div role="alert" className="notice mt-3">{error}</div>}
       {searched && (
         <p className="text-xs text-slate-500 mt-3">
           {rows.length} results returned (first page, maximum 10).{" "}
